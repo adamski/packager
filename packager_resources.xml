@@ -1,0 +1,6 @@
+<resources output="packager_resources.cpp">
+	<Packager>
+		<file id="installer_template" path="installer_template.exe" compress="true"/>
+		<file id="uninstaller_template" path="uninstaller_template.exe" compress="true"/>
+	</Packager>
+</resources>

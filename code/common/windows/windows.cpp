@@ -1,0 +1,210 @@
+#include "windows.h"
+#include "../locations.h"
+#include "registry.h"
+
+#include <Windows.h>
+#include <compressapi.h>
+#include <restartmanager.h>
+#include <shlobj.h>
+
+#pragma comment(lib, "Advapi32.lib")
+#pragma comment(lib, "Cabinet.lib")
+#pragma comment(lib, "Ole32.lib")
+#pragma comment(lib, "Shell32.lib")
+#pragma comment(lib, "Rstrtmgr.lib")
+
+REFLEX_BEGIN_INTERNAL(Installer)
+
+WString FullPath(const KNOWNFOLDERID & id)
+{
+	PWSTR path = nullptr;
+	if (FAILED(SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, nullptr, &path))) return {};
+	auto result = File::CorrectStrokes(WString(path));
+	CoTaskMemFree(path);
+	return result;
+}
+
+bool HasFileUsers(const WString & path)
+{
+	auto filename = Replace(path, L'/', L'\\');
+	auto file = CreateFileW(filename.GetData(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+		nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+	else if (GetLastError() == ERROR_SHARING_VIOLATION) return true;
+
+	DWORD session = 0;
+	wchar_t key[CCH_RM_SESSION_KEY + 1];
+	if (RmStartSession(&session, 0, key) != ERROR_SUCCESS) return false;
+	LPCWSTR paths[] = { filename.GetData() };
+	UINT needed = 0;
+	UINT count = 0;
+	DWORD reboot = 0;
+	bool locked = RmRegisterResources(session, 1, paths, 0, nullptr, 0, nullptr) == ERROR_SUCCESS
+		&& RmGetList(session, &needed, &count, nullptr, &reboot) == ERROR_MORE_DATA && needed;
+	RmEndSession(session);
+	return locked;
+}
+
+REFLEX_END_INTERNAL
+
+Reflex::Data::Archive::View Installer::Resource(UInt16 id)
+{
+	auto module = GetModuleHandleW(nullptr);
+	auto resource = FindResourceW(module, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));
+	if (!resource) return {};
+	auto data = LoadResource(module, resource);
+	if (!data) return {};
+	return { static_cast<const UInt8 *>(LockResource(data)), SizeofResource(module, resource) };
+}
+
+Reflex::Data::Archive Installer::Platform::CompressSolid(Data::Archive::View bytes)
+{
+	REFLEX_ASSERT(bytes.size && bytes.size <= kMaxPayloadFileSize);
+	const bool single_block = bytes.size <= kMaxSolidBlockSize;
+	const DWORD algorithm = single_block ? COMPRESS_ALGORITHM_LZMS | COMPRESS_RAW : COMPRESS_ALGORITHM_LZMS;
+	COMPRESSOR_HANDLE compressor;
+	if (!CreateCompressor(algorithm, nullptr, &compressor)) return {};
+
+	DWORD block_size = Max<UInt32>(65536, bytes.size);
+	SIZE_T capacity = 0;
+	if ((single_block && !SetCompressorInformation(compressor, COMPRESS_INFORMATION_CLASS_BLOCK_SIZE, &block_size, sizeof(block_size)))
+		|| Compress(compressor, nullptr, bytes.size, nullptr, 0, &capacity)
+		|| GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+	{
+		CloseCompressor(compressor);
+		return {};
+	}
+
+	Data::Archive output = Data::Pack(UInt32(bytes.size));
+	const auto header_size = output.GetSize();
+	output.SetSize(header_size + UInt(capacity));
+	SIZE_T stored_size = 0;
+	const auto ok = Compress(compressor, bytes.data, bytes.size, output.GetData() + header_size, capacity, &stored_size);
+	CloseCompressor(compressor);
+	if (!ok) return {};
+	output.SetSize(header_size + UInt(stored_size));
+	return output;
+}
+
+bool Installer::Platform::DecompressSolid(Data::Archive::View bytes, Data::Archive & output)
+{
+	constexpr auto header_size = sizeof(UInt32);
+	if (bytes.size <= header_size) return false;
+	const auto size = Data::Unpack<UInt32>(Mid(bytes, 0, header_size));
+	if (!size || size > kMaxPayloadFileSize) return false;
+
+	const DWORD algorithm = size <= kMaxSolidBlockSize ? COMPRESS_ALGORITHM_LZMS | COMPRESS_RAW : COMPRESS_ALGORITHM_LZMS;
+	DECOMPRESSOR_HANDLE decompressor;
+	if (!CreateDecompressor(algorithm, nullptr, &decompressor)) return false;
+	output.SetSize(size);
+	SIZE_T written = 0;
+	const auto ok = Decompress(decompressor, bytes.data + header_size, bytes.size - header_size, output.GetData(), size, &written);
+	CloseDecompressor(decompressor);
+	return ok && written == size;
+}
+
+Reflex::WString Installer::Platform::GetSystemLocation(WString::View id)
+{
+	if (id == L"AppData") return GetApplicationDataPath();
+	if (id == L"ProgramFiles")
+	{
+		auto path = FullPath(FOLDERID_ProgramFilesX64);
+		REFLEX_ASSERT(path);
+		return path;
+	}
+	return {};
+}
+
+Reflex::UInt32 Installer::Platform::CreateShortcut(const WString & path, const WString & exe)
+{
+	File::MakePath(WString(File::SplitFilename(path).a));
+	// The Reflex worker thread already initializes COM in the multithreaded apartment.
+	IShellLinkW * link = nullptr;
+	auto hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link));
+	if (SUCCEEDED(hr))
+	{
+		auto target = Replace(exe, L'/', L'\\');
+		hr = link->SetPath(target.GetData());
+		if (SUCCEEDED(hr))
+		{
+			IPersistFile * persist = nullptr;
+			hr = link->QueryInterface(IID_PPV_ARGS(&persist));
+			if (SUCCEEDED(hr))
+			{
+				auto filename = Replace(path, L'/', L'\\');
+				hr = persist->Save(filename.GetData(), TRUE);
+				persist->Release();
+			}
+		}
+		link->Release();
+	}
+	if (SUCCEEDED(hr)) return ERROR_SUCCESS;
+	return HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : UInt32(hr);
+}
+
+Reflex::UInt32 Installer::Platform::RegisterUninstall(const Data::PropertySet & package, const WString & id, const WString & exe)
+{
+	auto subkey = Join(Windows::kUninstallRoot, id);
+	HKEY key = nullptr;
+	auto error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, subkey.GetData(), 0, nullptr, 0,
+		KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr);
+	if (error) return error;
+	auto set = [&](const wchar_t * field, const WString & value)
+	{
+		if (!error) error = RegSetValueExW(key, field, 0, REG_SZ,
+			reinterpret_cast<const BYTE *>(value.GetData()), DWORD((value.GetSize() + 1) * sizeof(wchar_t)));
+	};
+	auto publisher = Data::GetWString(package, "vendor");
+	set(L"DisplayName", Join(publisher, L" - ", Data::GetWString(package, "product")));
+	set(L"Publisher", WString(publisher));
+	set(L"DisplayVersion", WString(Data::GetWString(package, "version")));
+	auto command = Windows::UninstallCommand(exe);
+	set(L"UninstallString", command);
+	set(L"QuietUninstallString", Join(command, L" --silent"));
+	RegCloseKey(key);
+	if (error || !Data::GetBool(package, "upgrade_inno_in_place")) return error;
+
+	auto old_key = Join(Windows::kUninstallRoot, L"{", id, L"}_is1");
+	for (auto view : { KEY_WOW64_64KEY, KEY_WOW64_32KEY })
+	{
+		auto removed = RegDeleteKeyExW(HKEY_LOCAL_MACHINE, old_key.GetData(), view, 0);
+		if (removed != ERROR_SUCCESS && removed != ERROR_FILE_NOT_FOUND) return removed;
+	}
+	return ERROR_SUCCESS;
+}
+
+Reflex::WString Installer::Platform::StartMenuShortcut(const Data::PropertySet & package)
+{
+	auto name = Data::GetWString(package, "product");
+	return Join(FullPath(FOLDERID_CommonPrograms), L"/", Data::GetWString(package, "vendor"), L"/", name, L"/", name, L".lnk");
+}
+
+Reflex::WString Installer::Platform::DesktopShortcut(const Data::PropertySet & package)
+{
+	return Join(FullPath(FOLDERID_PublicDesktop), L"/", Data::GetWString(package, "product"), L".lnk");
+}
+
+Reflex::UInt32 Installer::Platform::ReplaceDestination(const WString & staged, const WString & path)
+{
+	if (MoveFileExW(staged.GetData(), path.GetData(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return ERROR_SUCCESS;
+	auto error = GetLastError();
+	return error == ERROR_ACCESS_DENIED && HasFileUsers(path) ? ERROR_SHARING_VIOLATION : error;
+}
+
+Reflex::WString Installer::Platform::ErrorMessage(UInt32 error)
+{
+	if (error == kWriteFailed) return L"Could not write the installation file.";
+	wchar_t message[512] = {};
+	auto length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, error, 0, message, 512, nullptr);
+	return Join(Trim(WString::View(message, length)), L" (", ToWString(error), L")");
+}
+
+bool Installer::Platform::IsLocked(UInt32 error)
+{
+	return error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION || error == ERROR_USER_MAPPED_FILE;
+}
+
+bool Installer::Platform::CanRetryInstall(UInt32 error)
+{
+	return IsLocked(error);
+}

@@ -1,0 +1,317 @@
+#include "app.h"
+#include "platform_ui.h"
+
+namespace Installer
+{
+	Unretained<GLX::Object> CreateView(App & app);
+}
+
+REFLEX_BEGIN_INTERNAL(Installer)
+
+//Page IDs
+constexpr Key32 kWelcome = "Welcome";
+constexpr Key32 kLegal = "Legal";
+constexpr Key32 kComponents = "Components";
+constexpr Key32 kCustomise = "Customise";
+constexpr Key32 kOptions = "Options";
+constexpr Key32 kProgress = "progress";
+constexpr Key32 kPaused = "paused";
+constexpr auto kDisabled = GLX::FlowDialog::kDisabled;
+constexpr Key32 kFailed = "failed";
+constexpr Key32 kComplete = "complete";
+
+void AutoUpdate(App & app, GLX::Object & object, const Function <void()> & onupdate)
+{
+	auto monitor = Make<ObjectOf<App::Monitor>>(app);
+
+	GLX::AttachAnimationClock(object, {}, [&object, monitor](Float32)
+	{
+		if (monitor->value.Poll())
+		{
+			object.Update();
+		}
+	});
+
+	GLX::SetOnUpdate(object, {}, onupdate);
+
+	object.Update();
+}
+
+void SetStyleID(GLX::Object & object, Key32 id)
+{
+	Data::SetKey32(object, "style_id", id);
+}
+
+void AutoStyle(GLX::Object & object, const GLX::Style & style)
+{
+	for (auto & child : object)
+	{
+		GLX::Detail::ApplySubStyle(child, style, Data::GetKey32(child, "style_id"));
+	}
+}
+
+Unretained<GLX::Object> CreatePage(WString::View title, WString::View headline, WillRetain <GLX::Object> body = New<GLX::Object>())
+{
+	auto page = New<GLX::Label>(title);
+
+	GLX::SetText(page, headline, "headline");
+
+	GLX::SetFlow(page, GLX::kFlowY);
+
+	GLX::SetOnStyle(page, {}, Bind(&AutoStyle, page, _P1));
+
+	GLX::AddInlineFlex(page, body);
+
+	return page;
+}
+
+Unretained <GLX::Scrollable<GLX::Object>> CreateScrollArea(Key32 style_id)
+{
+	auto scroller = New<GLX::Scrollable<GLX::Object>>();
+
+	auto content = scroller->GetContent();
+
+	GLX::SetOnStyle(content, {}, Bind(&AutoStyle, content, _P1));
+
+	GLX::SetFlow(content, GLX::kFlowY);
+	
+	GLX::EnableAutoFit(content, false, true);
+
+	scroller->EnableViewBars(false, true);
+
+	SetStyleID(scroller, style_id);
+
+	return scroller;
+}
+
+Unretained<GLX::Button> CreateButton(WString::View name, Key32 id, Key32 style_id)
+{
+	auto button = New<GLX::Button>(name);
+	button->id = id;
+	SetStyleID(button, style_id);
+	return button;
+}
+
+REFLEX_END_INTERNAL
+
+Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
+{
+	constexpr auto kExit = GLX::FlowDialog::kExit;
+
+	REFLEX_USE_ENUM(GLX::FlowDialog, Direction);
+
+	auto name = app.GetProduct().b;
+	auto accepted = Make<ObjectOf<bool>>(false);
+	auto dialog = New<GLX::FlowDialog>(Join(name, L" Setup"));
+
+	GLX::BindEvent(dialog, GLX::kRequestClose, [&app](GLX::Object &, GLX::Event &)
+	{
+		if (!app.IsBusy()) System::App::Quit();
+		return true;
+	});
+
+	if (!app.IsValid())
+	{
+		dialog->RegisterPage(kFailed, kDisabled, kExit, { .next = L"Finish" }, [](GLX::FlowDialog &)
+		{
+			return CreatePage(L"Setup Package Unavailable", L"The setup package is missing or invalid. Open the packaged product installer");
+		});
+		dialog->ShowPage(kFailed);
+		Bootstrap::SetStyleSheet(dialog, kStylesheetPath);
+		return dialog;
+	}
+
+	dialog->RegisterPage(kWelcome, kExit, kLegal, { .prev = L"Cancel" }, [name](GLX::FlowDialog &)
+	{
+		return CreatePage(Join(L"Welcome to ", name, L" Setup"), Join(L"This wizard will install ", name, L" on your computer"));
+	});
+
+	dialog->RegisterPage(kLegal, kWelcome, kDisabled, {}, [&app, accepted](GLX::FlowDialog & dlg)
+	{
+		auto scroller = CreateScrollArea("LicenceScroller");
+
+		auto page = CreatePage(L"License Agreement", L"Please read and accept the license agreement to continue", scroller);
+
+		scroller->GetContent()->SetProperty(GLX::kvalue, REFLEX_CREATE(GLX::Text, app.GetLegalText(), true));
+		
+		auto button = GLX::AddInline(page, CreateButton(L"I accept the license agreement", {}, "CheckBox"));
+
+		auto update_button = [&dlg, button](bool accepted)
+		{
+			GLX::Select(button, accepted);
+			
+			dlg.UpdateButton(kLegal, kButtonNext, accepted ? kComponents : kDisabled);
+		};
+
+		GLX::BindClick(button, [accepted, update_button]()
+		{
+			accepted->value = !accepted->value;
+			update_button(accepted->value);
+		});
+
+		update_button(accepted->value);
+		
+		return page;
+	});
+
+	dialog->RegisterPage(kComponents, kLegal, kCustomise, {}, [&app](GLX::FlowDialog & dlg)
+	{
+		auto scroller = CreateScrollArea("OptionsList");
+
+		auto page = CreatePage(L"Select Components", L"Select the components you want to install", scroller);
+
+		auto content = NoRetain(scroller->GetContent());
+
+		auto update_navigation = [&app, &dlg]()
+		{
+			auto next = kOptions;
+			app.EnumerateLocations([&next](Key32, WString::View, WString::View)
+			{
+				next = kCustomise;
+			});
+			dlg.UpdateButton(kComponents, kButtonNext, next);
+			dlg.UpdateButton(kOptions, kButtonBack, next == kCustomise ? kCustomise : kComponents);
+		};
+		update_navigation();
+
+		app.EnumerateComponents([&app, content, update_navigation](Key32 id, WString::View name, bool optional, bool enable)
+		{
+			auto button = GLX::AddInline(content, CreateButton(name, id, "CheckBox"));
+
+			GLX::Activate(button, optional);
+
+			GLX::BindClick(button, [&app, id, update_navigation]()
+			{
+				app.ToggleComponent(id);
+				update_navigation();
+			});
+		});
+
+
+		AutoUpdate(app, content, [&app, content]()
+		{
+			for (auto & child : content)
+			{
+				GLX::Select(child, app.IsComponentEnabled(child.id));
+			}
+		});
+
+		return page;
+	});
+
+	dialog->RegisterPage(kCustomise, kComponents, kOptions, {}, [&app](GLX::FlowDialog &)
+	{
+		auto scroller = CreateScrollArea("OptionsList");
+		auto page = CreatePage(L"Select Locations", L"Select an install location for each component", scroller);
+		auto content = NoRetain(scroller->GetContent());
+
+		app.EnumerateLocations([&app, content](Key32 id, WString::View name, WString::View path)
+		{
+			auto row = GLX::AddInline(content, CreateButton(name, id, "LocationRow"));
+			GLX::SetText(row, path, "location_path");
+			GLX::BindClick(row, [&app, id, row = NoRetain(row)]()
+			{
+				if (auto chosen = GLX::ShowFolderDialog(true, GLX::GetText(row, "location_path")))
+				{
+					app.SetLocation(id, chosen);
+				}
+			});
+		});
+
+		AutoUpdate(app, content, [&app, content]()
+		{
+			app.EnumerateLocations([content](Key32 id, WString::View, WString::View path)
+			{
+				GLX::SetText(*GLX::QueryChildById(content, id), WString(path), "location_path");
+			});
+		});
+
+		return page;
+	});
+
+	dialog->RegisterPage(kOptions, kComponents, kProgress, {}, [&app, name](GLX::FlowDialog & dlg)
+	{
+		auto scroller = CreateScrollArea("OptionsList");
+		auto page = CreatePage(L"Ready to Install", Join(L"Click Next to install ", name), scroller);
+		auto content = NoRetain(scroller->GetContent());
+		dlg.UpdateButton(kOptions, kButtonNext, app.CanInstall() ? kProgress : kDisabled);
+
+		if (app.HasShortcut())
+		{
+			auto desktop = GLX::AddInline(content, CreateButton(L"Create a desktop shortcut", {}, "CheckBox"));
+
+			GLX::BindClick(desktop, [&app]()
+			{
+				app.SetDesktopShortcut(!app.GetDesktopShortcut());
+			});
+
+			AutoUpdate(app, content, [&app, desktop = NoRetain(desktop)]()
+			{
+				GLX::Select(desktop, app.GetDesktopShortcut());
+			});
+		}
+
+		return page;
+	});
+
+	dialog->RegisterPage(kProgress, kDisabled, kDisabled, {}, [&app, name](GLX::FlowDialog & dlg)
+	{
+		auto progress = New<GLX::Label>(L"0%");
+		SetStyleID(progress, "Progress");
+		auto region = Make<GLX::RangeProperty>(GLX::Range{ 0, 0 });
+		progress->SetProperty("region", region);
+
+		auto monitor = Make<ObjectOf<App::Monitor>>(app);
+		GLX::AttachAnimationClock(progress, "install_progress", [&app, &dlg, progress = NoRetain(progress), region, monitor](Float32)
+		{
+			if (dlg.GetCurrentPage() != kProgress || !monitor->value.Poll()) return;
+
+			if (!app.IsBusy())
+			{
+				auto next = kComplete;
+				if (app.InstallFailed()) next = app.CanRetry() ? kPaused : kFailed;
+				dlg.ShowPage(next);
+				return;
+			}
+
+			auto value = app.GetProgress();
+			region->value.length = value;
+			GLX::SetText(progress, Join(ToWString(UInt32(value * 100)), L"%"));
+			progress->Realign();
+		});
+		app.Install();
+
+		return CreatePage(Join(L"Installing ", name), Join(L"Please wait while ", name, L" installs..."), progress);
+	});
+
+	dialog->RegisterPage(kPaused, kDisabled, kProgress, { .next = L"Retry" }, [&app](GLX::FlowDialog &)
+	{
+		auto error = New<GLX::Object>();
+		error->SetProperty(GLX::kvalue, New<GLX::Text>(app.GetProblemPath()));
+		SetStyleID(error, "ErrorPath");
+		const auto & presentation = Platform::kWizardPresentation;
+		return CreatePage(presentation.retry_title, presentation.retry_headline, error);
+	});
+
+	dialog->RegisterPage(kFailed, kDisabled, kExit, { .next = L"Finish" }, [&app](GLX::FlowDialog &)
+	{
+		auto message = app.GetErrorMessage();
+		if (auto path = app.GetProblemPath(); path && Platform::kWizardPresentation.show_failure_path) message.Append(Join(L"\n", path));
+		auto error = New<GLX::Label>(message);
+		SetStyleID(error, "ErrorText");
+		return CreatePage(L"Installation Stopped", L"Setup could not finish installing the selected components.", error);
+	});
+
+	dialog->RegisterPage(kComplete, kDisabled, REFLEX_DEBUG ? kWelcome : kExit, { .next = L"Finish" }, [name](GLX::FlowDialog &)
+	{
+		return CreatePage(L"Setup Complete", Join(name, L" is now ready to use"));
+	});
+
+	dialog->ShowPage(kWelcome);
+
+	Data::SetBool(dialog, GLX::kresizable, true);
+
+	Bootstrap::SetStyleSheet(dialog, kStylesheetPath);
+
+	return dialog;
+}

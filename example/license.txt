@@ -1,0 +1,5 @@
+Reflex installer example
+
+This installer demonstrates how to package PackagerExample, the default
+Reflex++ C++ app. The installer theme's font license is in the example
+source under theme/fonts.

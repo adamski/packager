@@ -1,0 +1,12 @@
+.DS_Store
+/.vscode/
+/output/
+/projects/
+/code/installer/resources.cpp
+/code/installer/resources.h
+/code/installer/test_resources.cpp
+/code/installer/test_resources.h
+/resources.cache
+/test_resources.cache
+/reflex_log.txt
+/reflex_leaks.txt

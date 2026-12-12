@@ -1,0 +1,6 @@
+<resources output="code/installer/test_resources.cpp">
+	<Installer>
+		<file id="test_manifest_windows" path="resources/test_manifest_windows.cfg"/>
+		<file id="test_manifest_mac" path="resources/test_manifest_mac.cfg"/>
+	</Installer>
+</resources>

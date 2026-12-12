@@ -1,0 +1,12 @@
+<Project>
+  <ItemDefinitionGroup Condition="'$(MSBuildProjectName)' == 'installer_template' Or '$(MSBuildProjectName)' == 'uninstaller_template'">
+    <Link>
+      <UACExecutionLevel>RequireAdministrator</UACExecutionLevel>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(MSBuildProjectName)' == 'packager'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(TargetDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

@@ -1,0 +1,134 @@
+# Packager
+
+Packager builds themed Windows and macOS installers from a single `installer.cfg`. The project includes the `packager` CLI and installer templates. On Windows, the installer and uninstaller template EXEs are embedded in the CLI. On macOS, the CLI uses a separate installer app template.
+
+## Package with Reflex
+
+The `package` task generates and builds the Release product, then uses the existing packager to create the installer. Windows produces a setup EXE and ZIP. macOS signs the setup app and puts it in a signed DMG. The task opens the folder containing the finished package. [tasks.cfg](tasks.cfg)
+
+Install Visual Studio C++ build tools on Windows or Xcode on macOS. On macOS, install your Developer ID Application signing identity in Keychain before packaging.
+
+### Configure signing and notarization on macOS
+
+Save this JSON in a private text file outside the checkout. Use the signing identity name shown by `security find-identity -v -p codesigning` and an Apple app-specific password.
+
+```json
+{
+  "signing_identity": "Developer ID Application: Company Name (TEAMID)",
+  "notarization": {
+    "apple_id": "you@example.com",
+    "team_id": "TEAMID",
+    "app_specific_password": "xxxx-xxxx-xxxx-xxxx"
+  }
+}
+```
+
+Store the file as one Reflex secret. You can delete the text file after storage succeeds. Run `reflex import` from the packager checkout to register the tasks.
+
+```sh
+reflex import
+reflex set-secret MACOS_SIGNING_CREDENTIALS --path "$HOME/macos-signing.json" &&
+  rm -- "$HOME/macos-signing.json"
+```
+
+`reflex package .` uses the identity for the product's Release signing configuration and manually signs the setup app and DMG. Run `reflex notarize .` from the same product folder to submit the DMG, wait for acceptance, and staple and validate the ticket. The task passes the app-specific password to `notarytool` at runtime. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+
+Without `MACOS_SIGNING_CREDENTIALS`, packaging uses `INSTALLER_SIGN_IDENTITY`. Notarization uses the `INSTALLER_NOTARY_CREDENTIALS` API key secret or the existing `notarytool` Keychain profile named by `INSTALLER_NOTARY_PROFILE`.
+
+### Try the example
+
+From the directory containing the checkout, import `tasks.cfg`, build the packager, and package the example.
+
+```text
+cd packager
+reflex import
+reflex build-packager
+cd example
+reflex package .
+```
+
+The task builds and packages `PackagerExample`, a default Reflex++ C++ app. Look in `example/output/` for `ExampleSetup.exe` and `ExampleSetup.zip` on Windows or `Example Setup.dmg` on macOS.
+
+Run `reflex build-packager` again when you update the packager.
+
+### Package your own app
+
+Put `installer.cfg` beside your product's `project.cfg`. Packager reads the same file on both platforms and uses the `windows` or `macos` section for the current build. Use the example as a starting point for defining your payload, license, theme, and install destinations. [example/installer.cfg](example/installer.cfg)
+
+Run `reflex package .` from the product folder, or register its path once and build from any terminal directory. Quote the variable reference so Reflex expands it.
+
+```text
+reflex set MY_APP "/path/to/myapp"
+reflex package '$(MY_APP)'
+```
+
+The task uses the output folder and filename from `installer.cfg`. The ZIP or DMG uses the installer's filename with the archive extension.
+
+## Use packager directly
+
+For an already-built product, build the Release packager and run it with the path to `installer.cfg`. These commands run from the packager checkout and use the example's built payload.
+
+**Windows**
+
+```powershell
+reflex generate windows
+reflex build windows Release --target packager
+.\output\windows\Release\x64\packager.exe build example/installer.cfg
+```
+
+**macOS**
+
+```sh
+reflex generate macos
+reflex build macos Release --target packager
+./output/macos/Release/packager/packager build example/installer.cfg \
+    --template output/macos/Release/installer_template/installer_template.app
+```
+
+You can also spell out the CLI command as `packager build --path installer.cfg`. Pass `--output-folder <folder>` to change where the installer is written. Relative cfg paths start at the directory containing `installer.cfg`. Relative command-line paths start at the working directory. On macOS, choose a folder where the setup app does not already exist.
+
+Use `packager get-output-path path/to/installer.cfg` to print the resolved path without building the installer. It accepts the same `--output-folder` override.
+
+The macOS example release script takes a Developer ID Application identity and a `notarytool` profile to sign, notarize, and staple the example DMG. [example/release-installer.sh](example/release-installer.sh)
+
+## Installer configuration
+
+- Set `product`, `vendor`, `version`, a unique `app_id`, and `license` pointing to UTF-8 text. Keep the app ID and component IDs stable across releases.
+- Set `output_folder` and `output_filename` in each platform section as needed. The defaults are `output/` beside `installer.cfg` and the product name. Packager always sets the filename extension to `.exe` or `.app` for the current platform. A legacy `output` field supplies both values when the two new fields are omitted.
+- Declare `locations`, `components`, and `files` in each platform section you build. A location with `desc` appears on the wizard's **Customise** page.
+- Use `$(Product)`, `$(Vendor)`, and configured location IDs in paths. Both platforms provide `$(ProgramFiles)` and `$(AppData)`. On Windows, `$(AppData)` resolves to machine-wide ProgramData. On macOS, the built-ins resolve to `/Applications` and `/Library/Application Support`, and `$(AudioPlugIns)` resolves to `/Library/Audio/Plug-Ins`.
+- Each file entry has `src` and a destination directory `dest`. A file's `component` matches a component ID. Files without a component are always installed. Set `optional: true` on a component to make it selectable.
+
+### Theme
+
+Set `theme_path` to a directory containing `styles.glx` at its root. The packager embeds the directory and preserves its subfolders. Reference assets with the `:res:Installer/` prefix, such as `:res:Installer/logo.svg`. The [example stylesheet](example/theme/styles.glx) shows the wizard's style IDs, including `header`, `body`, `footer`, and the page aliases.
+
+To edit from disk in the Reflex IDE, build the Debug `installer_template` and pass these arguments from the installer project directory.
+
+```text
+--theme-path example/theme
+```
+
+The Debug template uses simulated installer data and previews the Retry page. Package the example cfg to see the actual component list and destinations.
+
+## Platform behavior
+
+### Windows
+
+The packager embeds the installer and uninstaller templates, then writes the payload, theme, license, and optional icon into the final EXE as PE resources. Payload blocks use Windows LZMS compression. Sign the final EXE after packaging if distributing a signed installer.
+
+A trailing slash on `src` includes a tree. Use `exclude_types` for bare file extensions and `exclude` for paths relative to the source tree. Use `solid_group` to group files for compression. Mark a single file with `start_menu: true` to enable a Start Menu shortcut and an optional desktop shortcut.
+
+Setup replaces files in place and offers Retry when Windows reports a file lock. A failed install can leave files already copied. Uninstall reads the receipt to remove recorded files and shortcuts, then schedules cleanup of the running uninstaller for the next restart. An elevated shell can run `Uninstall.exe --silent` to suppress result dialogs while keeping diagnostics and the exit code.
+
+### macOS
+
+The template and packager build for Intel and Apple silicon. The installer targets macOS 10.15 on Intel and macOS 11 on Apple silicon.
+
+Set the optional `icon` field in the `macos` section to an `.icns` file. The packager embeds it as the setup app icon before signing.
+
+Each payload source keeps its basename. The packaged app stores the manifest, theme, license, and payload ZIP archives in `Contents/Resources/InstallerPayload`. The archives preserve bundle modes, symlinks, resource metadata, and product signatures.
+
+Setup replaces each file or bundle by staging it on the destination volume. For ordinary content directories, set `merge: true` to retain existing files that do not appear in the payload. A failed replacement restores the previous item when possible. Retry reapplies the selected items. Setup asks for administrator approval for system-wide destinations. Custom folders outside those locations need to be writable by the current user. macOS cleanup is manual.
+
+On both platforms, successful installs save component choices, editable locations, and the desktop shortcut option in the vendor's `Installer` preferences. Products from the same vendor share choices by ID.

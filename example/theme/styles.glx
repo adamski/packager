@@ -1,0 +1,234 @@
+id: root;
+
+@Font Mono24:
+{
+	path: ":res:Installer/fonts/RobotoMono-Regular.ttf";
+	size: 24;
+};
+
+@Font Mono14:
+{
+	path: ":res:Installer/fonts/RobotoMono-Regular.ttf";
+	size: 14;
+};
+
+@Font Mono16:
+{
+	path: ":res:Installer/fonts/RobotoMono-Regular.ttf";
+	size: 16;
+};
+
+@Font Mono12:
+{
+	render: smooth;
+	antialias: true;
+	path: ":res:Installer/fonts/RobotoMono-Regular.ttf";
+	size: 12;
+};
+
+@Bitmap CheckMark:
+{
+	path: ":res:Installer/checkmark.png";
+	antialias: true;
+};
+
+@Bitmap Folder:
+{
+	path: ":res:Installer/folder.png";
+	antialias: true;
+};
+
+@SVG Logo:
+{
+	path: ":res:Installer/logo.svg";
+};
+
+size: 576,512;
+bg_colour: 16;
+
+CheckBox:
+{
+	size: 36;
+
+	bg:
+	Text(font: Mono14; colour: 235; justify: left; indent: 32,0),
+	Align(position: left; size: 16; indent: 4,0; content: Border(colour: 170; _corner: 2));
+
+	@State selected:
+	{
+		bg:
+		Text(font: Mono14; colour: 255; justify: left; indent: 32,0),
+		Align(position: left; size: 16; indent: 4,0; content: Fill(colour: 38, 113, 103; _corner: 2),Image(source: CheckMark; fit: contain; colour: 255));
+	};
+
+	@State inactive:
+	{
+		bg:
+		Text(font: Mono14; colour: 128; justify: left; indent: 32,0),
+		Align(position: left; size: 16; indent: 4,0; content: Border(colour: 128; _corner: 2),Image(source: CheckMark; fit: contain; colour: 128));
+	};
+};
+
+header:
+{
+	size: 72;
+
+	bg:
+	Text(font: Mono16; colour: 160; justify: left; indent: 24, 0),
+	Align(position: right; size: 36; indent: 24,0; content: Render(density: 4; content: Image(source: Logo; fit: contain; colour: 137,210,194)));
+};
+
+body:
+{
+	padding: 24,20,24,0;
+
+	fg:
+	InnerShadow(width: 16,0; colour: 16),
+	Line(indent: 0,0; position: top; colour: 48),
+	Line(indent: 0,0; position: bottom; colour: 48);
+
+	Page:
+	{
+		padding: 0,72,0,8;
+		bg:
+		Text(font: Mono24; justify: top_left),
+		Text(value: &headline; indent: 0,34; font: Mono14; colour: 160; justify: top_left; overflow: wrap);
+
+		LicenceScroller:
+		{
+			margin: 0,0,0,8;
+			clip: true;
+
+			bg: Fill(colour: 43; corner: 4);
+			fg: InnerShadow(width: 0,8; colour: 43);
+
+			content:
+			{
+				bg: Text(indent: 16; font: Mono12; overflow: wrap; justify: top_left; line_height: 1.75; colour: 220);
+			};
+
+			y:
+			{
+				display: inline;
+
+				size: 24;
+
+				bg: Bar(content: Fill(indent: 8; colour: 0,64; corner: 4));
+			};
+		};
+
+		@Alias CheckBox;
+
+		OptionsList:
+		{
+			content:
+			{
+				fg: Line(position: top; colour: 16);
+
+				CheckBox:
+				{
+					inherit: root > CheckBox;
+
+					size: 40;
+
+					fg: Line(position: top; colour: 48);
+				};
+
+				LocationRow:
+				{
+					size: 40;
+
+					fg:
+					Text(font: Mono14; colour: 235; justify: left; indent: 4,0; overflow: ellipsis),
+					Text(value: &location_path; font: Mono14; colour: 205; justify: right; indent: 96,0,32,0; overflow: path),
+					Align(position: right; size: 20; indent: 4,0; content: Image(source: Folder; fit: contain; colour: 88)),
+					Line(position: top; colour: 48);
+
+					@State hover: { bg: Fill(colour: 29); };
+				};
+			};
+		};
+
+		ErrorPath:
+		{
+			bg: Text(font: Mono14; colour: 220; justify: center; overflow: path);
+		};
+
+		ErrorText:
+		{
+			bg: Text(font: Mono14; colour: 220; justify: center; overflow: wrap);
+		};
+
+		Progress:
+		{
+			bg:
+			Align
+			(
+				position: fit,center;
+				size: 0,32;
+				content:
+				Border(indent: 0; colour: 48),
+				Bar(indent: 0; region: &region; content: Fill(colour: 38,113,103)),
+				Text(font: Mono14; colour: 246; justify: center);
+			);
+		};
+	};
+
+	@Alias Welcome: { source: Page; };
+	@Alias Legal: { source: Page; };
+	@Alias Components: { source: Page; };
+	@Alias Customise: { source: Page; };
+	@Alias Options: { source: Page; };
+	@Alias progress: { source: Page; };
+	@Alias paused: { source: Page; };
+	@Alias failed: { source: Page; };
+	@Alias complete: { source: Page; };
+};
+
+footer:
+{
+	size: 72;
+	padding: 24, 14;
+
+	prev:
+	{
+		size: 102, 36;
+
+		transition: 0.25;
+
+		bg:
+		Fill(colour: 43),
+		Text(font: Mono14; colour: 238; justify: center);
+
+		@State inactive:
+		{
+			bg:
+			Fill(colour: 32),
+			Text(font: Mono14; colour: 96; justify: center);
+		};
+
+		@State hover:
+		{
+			bg: Fill(colour: 58),
+			Text(font: Mono14; colour: 255; justify: center);
+		};
+	};
+
+	next:
+	{
+		size: 102, 36;
+
+		transition: 0.25;
+
+		bg:
+		Fill(colour: 38, 113, 103),
+		Text(font: Mono14; colour: 255; justify: center);
+
+		@State inactive:
+		{
+			bg:
+			Fill(colour: 32),
+			Text(font: Mono14; colour: 96; justify: center);
+		};
+	};
+};

@@ -1,0 +1,246 @@
+#include "app.h"
+#include "platform_ui.h"
+#include "../common/locations.h"
+
+REFLEX_BEGIN_INTERNAL(Installer)
+
+#if REFLEX_DEBUG
+Async::Worker::Result PreviewInstall(bool retry, Async::Worker::Context & context)
+{
+	const UInt last = retry ? 20 : 11;
+	for (UInt step = retry ? 11 : 0; step <= last; ++step)
+	{
+		context.SetProgress(Float32(step) / 20.0f);
+		System::SuspendThread(100);
+	}
+	return { .success = retry };
+}
+#endif
+
+bool UsesLocation(WString::View path, WString::View token, ArrayView<ConstReference<Data::PropertySet>> locations, UInt depth = 0)
+{
+	if (Search(path, token)) return true;
+	if (depth == locations.size) return false;
+	for (auto & location : locations)
+	{
+		auto reference = Join(L"$(", GetUTF8String(location, "id"), L")");
+		if (Search(path, reference) && UsesLocation(Data::GetWString(location, "path"), token, locations, depth + 1)) return true;
+	}
+	return false;
+}
+
+class AppImpl final : public App
+{
+public:
+	AppImpl(const Reference<Data::PropertySet> & package, bool preview);
+
+	bool IsValid() const override { return m_valid; }
+	Pair<WString> GetProduct() const override;
+	WString GetLegalText() const override;
+
+	void EnumerateComponents(const ComponentFn & fn) const override;
+	bool IsComponentEnabled(Key32 id) const override;
+	void ToggleComponent(Key32 id) override;
+
+	void EnumerateLocations(const LocationFn & fn) const override;
+	void SetLocation(Key32 id, WString::View path) override;
+
+	bool HasShortcut() const override { return bool(ShortcutTarget(m_install)); }
+	bool GetDesktopShortcut() const override { return m_install.desktop; }
+	void SetDesktopShortcut(bool enable) override;
+
+	bool CanInstall() const override;
+	void Install() override;
+	bool IsBusy() const override { return bool(m_worker); }
+	Float32 GetProgress() const override { return m_progress; }
+	bool InstallFailed() const override { return m_error != 0; }
+	bool CanRetry() const override { return m_error && (m_preview || Platform::CanRetryInstall(m_error)); }
+	WString::View GetProblemPath() const override { return m_problem; }
+	WString GetErrorMessage() const override
+	{
+		if (m_preview && m_error) return WString(L"The file is in use by another process.");
+		return ErrorMessage(m_error);
+	}
+
+private:
+	using JobResult = ObjectOf<Pair<UInt32, WString>>;
+
+	void OnReset(Key32) override {}
+	void OnRestore(Data::Archive::View &, Key32) override {}
+	void OnStore(Data::Archive &) const override {}
+	void PollInstall();
+
+	Installer::Install m_install;
+	WString m_problem;
+	UInt32 m_error = 0;
+	Float32 m_progress = 0;
+	bool m_valid = false;
+	bool m_preview = false;
+	Reference<Async::Task> m_worker;
+	Reference<Object> m_clock;
+};
+
+AppImpl::AppImpl(const Reference<Data::PropertySet> & package, bool preview)
+	: App(K32("Installer"), 0)
+	, m_preview(preview)
+{
+	m_install.package = package;
+	m_valid = Data::GetPropertySetArray(package, "files").size && (m_preview || Platform::HasPackageResources());
+	if (m_valid) LoadChoices(m_install, m_preview ? Data::PropertySet::null : *Bootstrap::global->prefs);
+	m_clock = Async::CreatePeriodicClock(0.1f, [this]() { PollInstall(); });
+}
+
+Pair<WString> AppImpl::GetProduct() const
+{
+	return { WString(Data::GetWString(m_install.package, "vendor")), WString(Data::GetWString(m_install.package, "product", L"Installer")) };
+}
+
+WString AppImpl::GetLegalText() const
+{
+#if REFLEX_DEBUG
+	if (m_preview) return Data::GetWString(m_install.package, "license");
+#endif
+	return Data::DecodeUTF8(Resource(kLicense));
+}
+
+void AppImpl::EnumerateComponents(const ComponentFn & fn) const
+{
+	for (auto & entry : Data::GetPropertySetArray(m_install.package, "components"))
+	{
+		auto id = Data::GetCString(entry, "id");
+		fn(Key32(id), Data::GetWString(entry, "name"), Data::GetBool(entry, "optional"), bool(Search(m_install.selected, id)));
+	}
+}
+
+bool AppImpl::IsComponentEnabled(Key32 id) const
+{
+	for (auto & selected : m_install.selected)
+	{
+		if (Key32(selected) == id) return true;
+	}
+	return false;
+}
+
+void AppImpl::ToggleComponent(Key32 id)
+{
+	REFLEX_ASSERT(!IsBusy());
+	for (auto & entry : Data::GetPropertySetArray(m_install.package, "components"))
+	{
+		auto name = Data::GetCString(entry, "id");
+		if (Key32(name) != id) continue;
+		auto selected = Search(m_install.selected, name);
+		REFLEX_ASSERT(Data::GetBool(entry, "optional"));
+		if (selected) m_install.selected.Remove(selected.value);
+		else m_install.selected.Push(name);
+		Notify(false);
+		return;
+	}
+	REFLEX_ASSERT(false);
+}
+
+void AppImpl::EnumerateLocations(const LocationFn & fn) const
+{
+	auto locations = Data::GetPropertySetArray(m_install.package, "locations");
+	auto files = Data::GetPropertySetArray(m_install.package, "files");
+	for (auto & location : locations)
+	{
+		auto desc = Data::GetWString(location, "desc");
+		if (!desc) continue;
+		auto id = GetUTF8String(location, "id");
+		auto token = Join(L"$(", id, L")");
+		for (auto & file : files)
+		{
+			if (!IsSelected(m_install, file) || !UsesLocation(Data::GetWString(file, "destination"), token, locations)) continue;
+			fn(Key32(id), desc, ResolveLocation(m_install, id));
+			break;
+		}
+	}
+}
+
+void AppImpl::SetLocation(Key32 id, WString::View path)
+{
+	REFLEX_ASSERT(!IsBusy());
+	auto normalized = File::CorrectStrokes(path);
+	REFLEX_ASSERT(System::IsAbsolutePath(normalized));
+	Data::SetWString(m_install.location_overrides, id, normalized);
+	Notify(false);
+}
+
+void AppImpl::SetDesktopShortcut(bool enable)
+{
+	REFLEX_ASSERT(!IsBusy());
+	if (SetFiltered(m_install.desktop, enable)) Notify(false);
+}
+
+bool AppImpl::CanInstall() const
+{
+	for (auto & entry : Data::GetPropertySetArray(m_install.package, "files"))
+	{
+		if (IsSelected(m_install, entry)) return true;
+	}
+	return false;
+}
+
+void AppImpl::Install()
+{
+	REFLEX_ASSERT(!IsBusy() && CanInstall());
+	const bool retry = m_error != 0;
+	m_progress = 0;
+	m_error = 0;
+	m_problem.Clear();
+	m_worker = Async::Worker::Create([this, retry](Async::Worker::Context & context) -> Async::Worker::Result
+	{
+		auto result = Make<JobResult>();
+		auto & [error, problem] = result->value;
+#if REFLEX_DEBUG
+		if (m_preview)
+		{
+			error = PreviewInstall(retry, context).success ? 0 : 1;
+			if (error)
+			{
+				auto files = Data::GetPropertySetArray(m_install.package, "files");
+				const auto & file = files[files.size / 2];
+				auto folder = ExpandPath(m_install, Data::GetWString(file, "destination"));
+				problem = Join(File::CorrectTrailingStroke(folder), Data::GetWString(file, "relative_path"));
+			}
+			return { .success = !error, .payload = result };
+		}
+#else
+		[[maybe_unused]] auto fuck_xcode = retry;
+#endif
+		const auto start = System::GetElapsedTime();
+		error = Platform::InstallFiles(m_install, [&context](Float32 progress) { context.SetProgress(progress); }, problem);
+		const auto remaining_ms = (2.0 - (System::GetElapsedTime() - start)) * 1000.0;
+		if (!error && remaining_ms > 0.0) System::SuspendThread(UInt(remaining_ms) + 1);
+		return { .success = !error, .payload = result };
+	});
+	Notify(false);
+}
+
+void AppImpl::PollInstall()
+{
+	if (!m_worker) return;
+	m_progress = m_worker->GetProgress();
+	if (m_worker->Completed())
+	{
+		auto ok = m_worker->GetStatus() == Async::Task::kStatusCompleted;
+		m_worker->Wait();
+		auto result = Cast<JobResult>(m_worker->GetResult());
+		m_error = result->value.a;
+		m_problem = std::move(result->value.b);
+		m_worker.Clear();
+		if (ok && !m_preview)
+		{
+			SaveChoices(m_install, Bootstrap::global->prefs);
+			Bootstrap::global->CommitPreferences();
+		}
+	}
+	Notify(false);
+}
+
+REFLEX_END_INTERNAL
+
+Reflex::Unretained<Installer::App> Installer::App::Create(const Reference<Data::PropertySet> & package, bool preview)
+{
+	return New<AppImpl>(package, preview);
+}
