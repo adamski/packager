@@ -95,9 +95,9 @@ The macOS example release script takes a Developer ID Application identity and a
 
 - Set `product`, `vendor`, `version`, a unique `app_id`, and `license` pointing to UTF-8 text. Keep the app ID and component IDs stable across releases.
 - Set `output_folder` and `output_filename` in each platform section as needed. The defaults are `output/` beside `installer.cfg` and the product name. Packager always sets the filename extension to `.exe` or `.app` for the current platform. A legacy `output` field supplies both values when the two new fields are omitted.
-- Declare `locations`, `components`, and `files` in each platform section you build. A location with `desc` appears on the wizard's **Customise** page.
+- Declare `locations`, `components`, and `files` in each platform section you build. Set `editable: true` on a location to show it on the wizard's **Customise** page. The optional `desc` supplies its label, which defaults to the location ID.
 - Use `$(Product)`, `$(Vendor)`, and configured location IDs in paths. Both platforms provide `$(ProgramFiles)` and `$(AppData)`. On Windows, `$(AppData)` resolves to machine-wide ProgramData. On macOS, the built-ins resolve to `/Applications` and `/Library/Application Support`, and `$(AudioPlugIns)` resolves to `/Library/Audio/Plug-Ins`.
-- Each file entry has `src` and a destination directory `dest`. A file's `component` matches a component ID. Files without a component are always installed. Set `optional: true` on a component to make it selectable.
+- Each file entry has `src` and a destination directory `dest`. A file's `component` matches a component ID. Files without a component are always installed. Set `optional: true` on a component to make it selectable. Its optional `desc` supplies the checkbox label, which defaults to the component ID.
 
 ### Theme
 
@@ -129,6 +129,6 @@ Set the optional `icon` field in the `macos` section to an `.icns` file. The pac
 
 Each payload source keeps its basename. The packaged app stores the manifest, theme, license, and payload ZIP archives in `Contents/Resources/InstallerPayload`. The archives preserve bundle modes, symlinks, resource metadata, and product signatures.
 
-Setup replaces each file or bundle by staging it on the destination volume. For ordinary content directories, set `merge: true` to retain existing files that do not appear in the payload. A failed replacement restores the previous item when possible. Retry reapplies the selected items. Setup asks for administrator approval for system-wide destinations. Custom folders outside those locations need to be writable by the current user. macOS cleanup is manual.
+Setup stages files on the destination volume before publishing them. Ordinary folders merge by default, keeping existing files that are absent from the payload. Set `replace: true` to replace a whole folder. App and plug-in bundles and other folders with filename extensions require `replace: true`. A failed replacement restores the previous item when possible. Retry reapplies the selected items. Setup asks for administrator approval for system-wide destinations. Custom folders outside those locations need to be writable by the current user. macOS cleanup is manual.
 
 On both platforms, successful installs save component choices, editable locations, and the desktop shortcut option in the vendor's `Installer` preferences. Products from the same vendor share choices by ID.

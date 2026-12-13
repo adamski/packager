@@ -82,12 +82,14 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 			auto destination = ConfigPath(Required(file, "dest"));
 			Require(Platform::IsMacDestination(ExpandPath(destination, manifest)) && IsPathComponent(name), Join("Invalid Mac destination or source name: ", ToCString(destination)));
 			Require(File::Exists(source), Join("Missing macOS payload: ", ToCString(source)));
-			const bool merge = Data::GetBool(file, "merge");
-			Require(!merge || (File::IsDirectory(source) && !File::GetExtension(name)), "merge is for ordinary content folders");
+			const bool directory = File::IsDirectory(source);
+			const bool replace = Data::GetBool(file, "replace", !Data::GetBool(file, "merge", true));
+			const bool merge = directory && !replace;
+			Require(!merge || !File::GetExtension(name), Join("macOS folders with a filename extension require replace: true: ", ToCString(source)));
 			Require(resource <= 65535, "There are too many payload resources");
 			auto archive = Join(resources, ToWString(resource), L".zip");
 			Array<WString> options = { L"-c", L"-k", L"--sequesterRsrc", L"--noqtn", L"--noacl" };
-			if (File::IsDirectory(source)) options.Push(L"--keepParent");
+			if (directory) options.Push(L"--keepParent");
 			options.Push(source);
 			options.Push(archive);
 			run(L"/usr/bin/ditto", options);

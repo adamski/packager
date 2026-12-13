@@ -83,7 +83,8 @@ void Installer::Packaging::MakeManifest(Data::PropertySet & manifest, const Data
 		location_ids.Push(id);
 		Data::SetCString(target, "id", id);
 		Data::SetWString(target, "path", ConfigPath(Required(location, "path")));
-		Data::SetWString(target, "desc", GetUTF8String(location, "desc"));
+		Data::SetBool(target, "editable", Data::GetBool(location, "editable"));
+		if (auto desc = GetUTF8String(location, "desc")) Data::SetWString(target, "desc", desc);
 	}
 	for (auto & location : Data::GetPropertySetArray(manifest, "locations"))
 	{
@@ -100,7 +101,8 @@ void Installer::Packaging::MakeManifest(Data::PropertySet & manifest, const Data
 		ids.Push(id);
 		auto target = Data::AddPropertySet(manifest_components);
 		Data::SetCString(target, "id", id);
-		Data::SetWString(target, "name", Data::DecodeUTF8(Data::Pack(Data::GetCString(component, "name", id))));
+		auto desc = Data::GetCString(component, "desc", Data::GetCString(component, "name", id));
+		Data::SetWString(target, "desc", Data::DecodeUTF8(Data::Pack(desc)));
 		Data::SetBool(target, "optional", Data::GetBool(component, "optional"));
 	}
 	for (auto & file : Data::GetPropertySetArray(platform, "files"))

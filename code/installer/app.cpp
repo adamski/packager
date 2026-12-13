@@ -108,7 +108,8 @@ void AppImpl::EnumerateComponents(const ComponentFn & fn) const
 	for (auto & entry : Data::GetPropertySetArray(m_install.package, "components"))
 	{
 		auto id = Data::GetCString(entry, "id");
-		fn(Key32(id), Data::GetWString(entry, "name"), Data::GetBool(entry, "optional"), bool(Search(m_install.selected, id)));
+		auto desc = Data::GetWString(entry, "desc", Data::GetWString(entry, "name"));
+		fn(Key32(id), desc, Data::GetBool(entry, "optional"), bool(Search(m_install.selected, id)));
 	}
 }
 
@@ -144,9 +145,9 @@ void AppImpl::EnumerateLocations(const LocationFn & fn) const
 	auto files = Data::GetPropertySetArray(m_install.package, "files");
 	for (auto & location : locations)
 	{
-		auto desc = Data::GetWString(location, "desc");
-		if (!desc) continue;
+		if (!Data::GetBool(location, "editable")) continue;
 		auto id = GetUTF8String(location, "id");
+		auto desc = Data::GetWString(location, "desc", id);
 		auto token = Join(L"$(", id, L")");
 		for (auto & file : files)
 		{

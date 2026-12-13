@@ -139,8 +139,14 @@ body:
 					size: 40;
 
 					fg:
-					Text(font: Mono14; colour: 235; justify: left; indent: 4,0; overflow: ellipsis),
-					Text(value: &location_path; font: Mono14; colour: 205; justify: right; indent: 96,0,32,0; overflow: path),
+					Inline
+					(
+						indent: 0,0,28,0;
+						flex: true;
+						content: 
+						Text(font: Mono14; colour: 235; justify: left; indent: 4,0; overflow: ellipsis),
+						Text(value: &location_path; font: Mono14; colour: 205; justify: right; indent: 4,0; autofit: y; overflow: path)
+					),
 					Align(position: right; size: 20; indent: 4,0; content: Image(source: Folder; fit: contain; colour: 88)),
 					Line(position: top; colour: 48);
 

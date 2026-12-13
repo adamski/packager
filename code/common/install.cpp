@@ -42,7 +42,7 @@ void Installer::LoadChoices(Install & install, const Data::PropertySet & prefs)
 	auto locations = Data::GetPropertySet(prefs, "locations");
 	for (auto & entry : Data::GetPropertySetArray(install.package, "locations"))
 	{
-		if (!Data::GetWString(entry, "desc")) continue;
+		if (!Data::GetBool(entry, "editable")) continue;
 		auto id = Key32(GetUTF8String(entry, "id"));
 		auto path = Data::GetWString(locations, id);
 		if (System::IsAbsolutePath(path)) Data::SetWString(install.location_overrides, id, path);
@@ -62,7 +62,7 @@ void Installer::SaveChoices(const Install & install, Data::PropertySet & prefs)
 	auto locations = Data::AcquirePropertySet(prefs, "locations");
 	for (auto & entry : Data::GetPropertySetArray(install.package, "locations"))
 	{
-		if (!Data::GetWString(entry, "desc")) continue;
+		if (!Data::GetBool(entry, "editable")) continue;
 		auto id = Key32(GetUTF8String(entry, "id"));
 		if (auto path = Data::GetWString(install.location_overrides, id)) Data::SetWString(locations, id, path);
 		else Data::UnsetWString(locations, id);
