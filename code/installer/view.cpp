@@ -132,7 +132,7 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 
 		auto page = CreatePage(L"License Agreement", L"Please read and accept the license agreement to continue", scroller);
 
-		scroller->GetContent()->SetProperty(GLX::kvalue, REFLEX_CREATE(GLX::Text, app.GetLegalText(), true));
+		scroller->GetContent()->SetProperty(GLX::kvalue, GLX::Text::Create(app.GetLegalText(), true));
 		
 		auto button = GLX::AddInline(page, CreateButton(L"I accept the license agreement", {}, "CheckBox"));
 
@@ -287,7 +287,7 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 	dialog->RegisterPage(kPaused, kDisabled, kProgress, { .next = L"Retry" }, [&app](GLX::FlowDialog &)
 	{
 		auto error = New<GLX::Object>();
-		error->SetProperty(GLX::kvalue, New<GLX::Text>(app.GetProblemPath()));
+		error->SetProperty(GLX::kvalue, GLX::Text::Create(app.GetProblemPath()));
 		SetStyleID(error, "ErrorPath");
 		const auto & presentation = Platform::kWizardPresentation;
 		return CreatePage(presentation.retry_title, presentation.retry_headline, error);
