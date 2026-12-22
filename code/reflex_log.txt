@@ -1,3 +1,0 @@
-[File] IDE
-[File] WARN Bootstrap::PersistentState not stored as chunkversion is 0
-[File] /IDE

@@ -8,5 +8,5 @@
 /code/installer/test_resources.h
 /resources.cache
 /test_resources.cache
-/reflex_log.txt
-/reflex_leaks.txt
+reflex_log.txt
+reflex_leaks.txt
