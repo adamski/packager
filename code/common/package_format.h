@@ -16,7 +16,7 @@ namespace Installer
 	constexpr Reflex::UInt16 kUninstaller = 303;
 	constexpr Reflex::UInt16 kTheme = 304;
 	constexpr Reflex::UInt16 kFirstPayload = 1000;
-	constexpr Reflex::Int32 kFormatVersion = 1;
+	constexpr Reflex::Int32 kFormatVersion = 2;
 	constexpr Reflex::UInt32 kMaxPayloadFileSize = 1024 * 1024 * 1024;
 	constexpr WString::View kStylesheetPath = L":res:Installer/styles.glx";
 }

@@ -13,9 +13,10 @@ namespace Installer::Platform
 	bool DecompressSolid(Data::Archive::View bytes, Data::Archive & output);
 	bool ReadReceipt(const WString & filename, Data::PropertySet & receipt);
 
-	WString StartMenuShortcut(const Data::PropertySet & package);
-	WString DesktopShortcut(const Data::PropertySet & package);
-	UInt32 CreateShortcut(const WString & path, const WString & exe);
+	UInt32 RunPowerShell(const WString & path, ArrayView<WString> environment, WString & problem);
+	UInt32 RunScript(void * pipe, const WString & folder, const Data::PropertySet & action, Key32 key, ArrayView<WString> environment, WString & problem);
+	void InstallWorker(WString::View channel, const Reference<Data::PropertySet> & package);
+	UInt32 UninstallWithElevation(WString::View channel, const Function<UInt32(void *, WString &, WString &)> & uninstall, WString & problem, WString & caption);
 	UInt32 ReplaceDestination(const WString & staged, const WString & path);
 	UInt32 RemoveFile(const WString & path);
 	bool IsLocked(UInt32 error);

@@ -23,7 +23,7 @@ bool UsesLocation(WString::View path, WString::View token, ArrayView<ConstRefere
 	if (depth == locations.size) return false;
 	for (auto & location : locations)
 	{
-		auto reference = Join(L"$(", GetUTF8String(location, "id"), L")");
+		auto reference = Join(L"$(", Data::GetWString(location, "name"), L")");
 		if (Search(path, reference) && UsesLocation(Data::GetWString(location, "path"), token, locations, depth + 1)) return true;
 	}
 	return false;
@@ -45,9 +45,8 @@ public:
 	void EnumerateLocations(const LocationFn & fn) const override;
 	void SetLocation(Key32 id, WString::View path) override;
 
-	bool HasShortcut() const override { return bool(ShortcutTarget(m_install)); }
-	bool GetDesktopShortcut() const override { return m_install.desktop; }
-	void SetDesktopShortcut(bool enable) override;
+	void EnumerateActions(const ActionFn & fn) const override;
+	bool ToggleAction(Key32 id) override;
 
 	bool CanInstall() const override;
 	void Install() override;
@@ -107,19 +106,14 @@ void AppImpl::EnumerateComponents(const ComponentFn & fn) const
 {
 	for (auto & entry : Data::GetPropertySetArray(m_install.package, "components"))
 	{
-		auto id = Data::GetCString(entry, "id");
-		auto desc = Data::GetWString(entry, "desc", Data::GetWString(entry, "name"));
-		fn(Key32(id), desc, Data::GetBool(entry, "optional"), bool(Search(m_install.selected, id)));
+		auto id = Data::GetKey32(entry, "id");
+		fn(id, Data::GetWString(entry, "desc"), Data::GetBool(entry, "optional"), IsComponentEnabled(id));
 	}
 }
 
 bool AppImpl::IsComponentEnabled(Key32 id) const
 {
-	for (auto & selected : m_install.selected)
-	{
-		if (Key32(selected) == id) return true;
-	}
-	return false;
+	return bool(Search(m_install.selected, id));
 }
 
 void AppImpl::ToggleComponent(Key32 id)
@@ -127,12 +121,11 @@ void AppImpl::ToggleComponent(Key32 id)
 	REFLEX_ASSERT(!IsBusy());
 	for (auto & entry : Data::GetPropertySetArray(m_install.package, "components"))
 	{
-		auto name = Data::GetCString(entry, "id");
-		if (Key32(name) != id) continue;
-		auto selected = Search(m_install.selected, name);
+		if (Data::GetKey32(entry, "id") != id) continue;
+		auto selected = Search(m_install.selected, id);
 		REFLEX_ASSERT(Data::GetBool(entry, "optional"));
 		if (selected) m_install.selected.Remove(selected.value);
-		else m_install.selected.Push(name);
+		else m_install.selected.Push(id);
 		Notify(false);
 		return;
 	}
@@ -146,13 +139,12 @@ void AppImpl::EnumerateLocations(const LocationFn & fn) const
 	for (auto & location : locations)
 	{
 		if (!Data::GetBool(location, "editable")) continue;
-		auto id = GetUTF8String(location, "id");
-		auto desc = Data::GetWString(location, "desc", id);
-		auto token = Join(L"$(", id, L")");
+		auto name = Data::GetWString(location, "name");
+		auto token = Join(L"$(", name, L")");
 		for (auto & file : files)
 		{
 			if (!IsSelected(m_install, file) || !UsesLocation(Data::GetWString(file, "destination"), token, locations)) continue;
-			fn(Key32(id), desc, ResolveLocation(m_install, id));
+			fn(Data::GetKey32(location, "id"), Data::GetWString(location, "desc"), ResolveLocation(m_install, name));
 			break;
 		}
 	}
@@ -167,10 +159,23 @@ void AppImpl::SetLocation(Key32 id, WString::View path)
 	Notify(false);
 }
 
-void AppImpl::SetDesktopShortcut(bool enable)
+void AppImpl::EnumerateActions(const ActionFn & fn) const
+{
+	for (auto & action : Data::GetPropertySetArray(m_install.package, "custom"))
+	{
+		if (Data::GetBool(action, "automatic") || !ActionApplies(m_install, action)) continue;
+		auto id = Data::GetKey32(action, "id");
+		fn(id, Data::GetWString(action, "desc"), Data::GetBool(m_install.actions, id));
+	}
+}
+
+bool AppImpl::ToggleAction(Key32 id)
 {
 	REFLEX_ASSERT(!IsBusy());
-	if (SetFiltered(m_install.desktop, enable)) Notify(false);
+	bool checked = !Data::GetBool(m_install.actions, id);
+	Data::SetBool(m_install.actions, id, checked);
+	Notify(false);
+	return checked;
 }
 
 bool AppImpl::CanInstall() const

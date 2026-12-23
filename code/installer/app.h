@@ -25,9 +25,9 @@ namespace Installer
 		virtual void EnumerateLocations(const LocationFn & fn) const = 0;
 		virtual void SetLocation(Key32 id, WString::View path) = 0;
 
-		virtual bool HasShortcut() const = 0;
-		virtual bool GetDesktopShortcut() const = 0;
-		virtual void SetDesktopShortcut(bool enable) = 0;
+		using ActionFn = Function<void(Key32 id, WString::View name, bool checked)>;
+		virtual void EnumerateActions(const ActionFn & fn) const = 0;
+		virtual bool ToggleAction(Key32 id) = 0;
 
 		virtual bool CanInstall() const = 0;
 		virtual void Install() = 0;

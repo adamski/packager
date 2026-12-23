@@ -7,6 +7,16 @@ REFLEX_BEGIN_INTERNAL(Installer)
 
 constexpr UInt32 kMacInstallFailed = 1;
 
+constexpr WString::View kAuthorizeScript = LR"SETUP(
+on run argv
+	set commandLine to "/usr/bin/env"
+	repeat with arg in argv
+		set commandLine to commandLine & " " & quoted form of (contents of arg)
+	end repeat
+	do shell script commandLine with administrator privileges
+end run
+)SETUP";
+
 // The authorized process runs only this program and receives each pathname as a
 // separate, quoted argument. The executable and the wizard stay in the user session.
 constexpr WString::View kAuthorize = LR"SETUP(
@@ -140,7 +150,7 @@ Reflex::UInt32 Installer::Platform::InstallFiles(Install & install, Function<voi
 		if (!IsSelected(install, file)) continue;
 		++count;
 		auto dest = ExpandPath(install, Data::GetWString(file, "destination"));
-		refresh_au |= Data::GetCString(file, "component") == "AU" && File::RemoveTrailingStroke(ToView(dest)) == L"/Library/Audio/Plug-Ins/Components";
+		refresh_au |= Data::GetKey32(file, "component") == K32("AU") && File::RemoveTrailingStroke(ToView(dest)) == L"/Library/Audio/Plug-Ins/Components";
 		auto name = Data::GetWString(file, "relative_path");
 		auto id = Data::GetUInt32(file, "resource");
 		auto archive = Join(ResourceFolder(), ToWString(id), L".zip");
@@ -159,6 +169,25 @@ Reflex::UInt32 Installer::Platform::InstallFiles(Install & install, Function<voi
 	if (system_count && Run(L"/usr/bin/osascript", system, &problem, system_progress)) return kMacInstallFailed;
 	if (user.GetSize() > 4 && Run(L"/bin/sh", user, &problem, user_progress)) return kMacInstallFailed;
 	if (refresh_au) Run(L"/usr/bin/killall", { L"AudioComponentRegistrar" });
+	for (auto & action : Data::GetPropertySetArray(install.package, "custom"))
+	{
+		if (!ShouldRunAction(install, action)) continue;
+		bool elevated = Data::GetBool(action, "elevated");
+		Array<WString> args;
+		if (elevated) args = { L"-e", kAuthorizeScript };
+		args.Append(ScriptEnvironment(install));
+		args.Push(L"/bin/sh");
+		args.Push(L"-c");
+		args.Push(Data::GetWString(action, "install"));
+		args.Push(Data::GetWString(action, "name"));
+		WString details;
+		auto status = Run(elevated ? L"/usr/bin/osascript" : L"/usr/bin/env", args, &details);
+		if (status)
+		{
+			problem = Join(Data::GetWString(action, "name"), L" (", ToWString(status), L")\n", details);
+			return kScriptFailed;
+		}
+	}
 	problem.Clear();
 	progress(1);
 	return 0;

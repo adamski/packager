@@ -1,5 +1,8 @@
 #include "app.h"
 #include "../common/install.h"
+#if defined(REFLEX_OS_WINDOWS)
+#include "../common/windows/windows.h"
+#endif
 
 #if REFLEX_DEBUG
 #include "test_resources.cpp"
@@ -55,8 +58,10 @@ REFLEX_END_INTERNAL
 
 Reflex::Unretained <Reflex::Object> Reflex::System::App::OnStart(const ArrayView<CString::View> & cmdline, Configuration & config)
 {
-#if REFLEX_DEBUG
+#if REFLEX_DEBUG || defined(REFLEX_OS_WINDOWS)
 	auto args = Bootstrap::ParseCmdlineArgs(cmdline, true);
+#endif
+#if REFLEX_DEBUG
 	if (Data::GetBool(args, "terminate-on-assert"))
 	{
 		System::Detail::DebugBreak = [](const char *) { System::Detail::Terminate(1); };
@@ -88,6 +93,13 @@ Reflex::Unretained <Reflex::Object> Reflex::System::App::OnStart(const ArrayView
 
 		Installer::Require(manifest_format->Decode(package, manifest), "invalid manifest");
 		Installer::Require(Data::GetInt32(package, "format") == Installer::kFormatVersion, "unsupported package version");
+#if defined(REFLEX_OS_WINDOWS)
+		if (auto channel = Installer::GetUTF8String(args, "setup-worker"))
+		{
+			Installer::Platform::InstallWorker(channel, package);
+			return {};
+		}
+#endif
 
 		auto vendor_utf8 = Data::EncodeUTF8(Data::GetWString(package, "vendor"));
 		CString vendor = Data::Unpack<CString::View>(vendor_utf8);

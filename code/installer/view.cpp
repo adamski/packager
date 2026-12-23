@@ -236,20 +236,15 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		auto content = NoRetain(scroller->GetContent());
 		dlg.UpdateButton(kOptions, kButtonNext, app.CanInstall() ? kProgress : kDisabled);
 
-		if (app.HasShortcut())
+		app.EnumerateActions([&app, content](Key32 id, WString::View desc, bool checked)
 		{
-			auto desktop = GLX::AddInline(content, CreateButton(L"Create a desktop shortcut", {}, "CheckBox"));
-
-			GLX::BindClick(desktop, [&app]()
+			auto button = GLX::AddInline(content, CreateButton(desc, id, "CheckBox"));
+			GLX::Select(button, checked);
+			GLX::BindClick(button, [&app, id, button = NoRetain(button)]()
 			{
-				app.SetDesktopShortcut(!app.GetDesktopShortcut());
+				GLX::Select(button, app.ToggleAction(id));
 			});
-
-			AutoUpdate(app, content, [&app, desktop = NoRetain(desktop)]()
-			{
-				GLX::Select(desktop, app.GetDesktopShortcut());
-			});
-		}
+		});
 
 		return page;
 	});

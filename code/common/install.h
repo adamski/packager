@@ -5,20 +5,27 @@
 namespace Installer
 {
 	constexpr UInt32 kInvalidData = 0xffffffff;
+	constexpr UInt32 kScriptFailed = 0xfffffffd;
 
 	struct Install
 	{
 		Reference<Data::PropertySet> package;
 		Data::PropertySet location_overrides;
-		Array<CString> selected;
-		bool desktop = true;
+		Array<Key32> selected;
+		Data::PropertySet actions;
 		UInt next_file = 0;
 		Array<WString> installed;
+#if defined(REFLEX_OS_WINDOWS)
+		void * worker_pipe = nullptr;
+		~Install();
+#endif
 	};
 
 	Data::Archive::View Resource(UInt16 id);
 	bool IsSelected(const Install & install, const Data::PropertySet & entry);
-	ConstAlreadyRetained<Data::PropertySet> ShortcutTarget(const Install & install);
+	bool ActionApplies(const Install & install, const Data::PropertySet & action);
+	bool ShouldRunAction(const Install & install, const Data::PropertySet & action);
+	Array<WString> ScriptEnvironment(const Install & install);
 	WString ExpandPath(const Install & install, WString::View path);
 	WString ResolveLocation(const Install & install, WString::View id);
 	void LoadChoices(Install & install, const Data::PropertySet & prefs);

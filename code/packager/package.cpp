@@ -61,6 +61,20 @@ Data::Archive Installer::Packaging::PackTheme(const WString & folder)
 	return Data::EncodePropertySet(Data::kPropertySetFormat, theme);
 }
 
+static void SetIdentity(Data::PropertySet & target, const Data::PropertySet & entry, const Data::KeyMap & keymap, Array<Key32> & ids)
+{
+	auto id = Data::GetKey32(entry, "id");
+	Installer::Packaging::Require(IsSet(id), "Expected an unquoted id");
+	auto name = Data::GetKey(keymap, id);
+	Installer::Packaging::Require(!Search(ids, id), Join("Duplicate id ", name));
+	ids.Push(id);
+	Data::SetKey32(target, "id", id);
+	auto spelling = Data::DecodeUTF8(Data::Pack(name));
+	auto desc = Data::GetCString(entry, "desc");
+	Data::SetWString(target, "name", spelling);
+	Data::SetWString(target, "desc", desc ? Data::DecodeUTF8(Data::Pack(desc)) : spelling);
+}
+
 void Installer::Packaging::MakeManifest(Data::PropertySet & manifest, const Data::PropertySet & cfg, const Data::PropertySet & platform)
 {
 	Data::SetInt32(manifest, "format", kFormatVersion);
@@ -73,18 +87,16 @@ void Installer::Packaging::MakeManifest(Data::PropertySet & manifest, const Data
 		else Data::SetWString(manifest, Key32(key), value);
 	}
 	auto manifest_locations = Data::AcquirePropertySetArray(manifest, "locations");
-	Array<CString> location_ids;
+	auto keymap = Data::GetKeyMap(cfg);
+	Array<Key32> location_ids;
 	for (auto & location : Data::GetPropertySetArray(platform, "locations"))
 	{
 		auto target = Data::AddPropertySet(manifest_locations);
-		auto id = Required(location, "id");
-		Require(id != "Product" && id != "Vendor" && !Platform::GetSystemLocation(Data::DecodeUTF8(Data::Pack(id))) && !Search(location_ids, id),
-			Join("Reserved or duplicate location ", id));
-		location_ids.Push(id);
-		Data::SetCString(target, "id", id);
+		SetIdentity(target, location, keymap, location_ids);
+		auto name = Data::GetWString(target, "name");
+		Require(name != L"Product" && name != L"Vendor" && !Platform::GetSystemLocation(name), Join("Reserved location ", ToCString(name)));
 		Data::SetWString(target, "path", ConfigPath(Required(location, "path")));
 		Data::SetBool(target, "editable", Data::GetBool(location, "editable"));
-		if (auto desc = GetUTF8String(location, "desc")) Data::SetWString(target, "desc", desc);
 	}
 	for (auto & location : Data::GetPropertySetArray(manifest, "locations"))
 	{
@@ -93,22 +105,32 @@ void Installer::Packaging::MakeManifest(Data::PropertySet & manifest, const Data
 	}
 
 	auto manifest_components = Data::AcquirePropertySetArray(manifest, "components");
-	Array<CString> ids;
+	Array<Key32> ids;
 	for (auto & component : Data::GetPropertySetArray(platform, "components"))
 	{
-		auto id = Required(component, "id");
-		Require(!Search(ids, id), Join("Duplicate component ", id));
-		ids.Push(id);
 		auto target = Data::AddPropertySet(manifest_components);
-		Data::SetCString(target, "id", id);
-		auto desc = Data::GetCString(component, "desc", Data::GetCString(component, "name", id));
-		Data::SetWString(target, "desc", Data::DecodeUTF8(Data::Pack(desc)));
+		SetIdentity(target, component, keymap, ids);
 		Data::SetBool(target, "optional", Data::GetBool(component, "optional"));
 	}
+	auto validate_filter = [](const Data::PropertySet & entry, Address expected)
+	{
+		for (auto & field : entry.Iterate())
+		{
+			if (field.key.id == K32("component") || field.key.id == K32("components"))
+				Require(field.key == expected, "Use component: Core; for files and components: [Core]; for custom actions");
+		}
+	};
 	for (auto & file : Data::GetPropertySetArray(platform, "files"))
 	{
-		auto component = Data::GetCString(file, "component");
-		Require(!component || Search(ids, component), Join("Unknown component ", component));
+		validate_filter(file, MakeAddress<Data::Key32Property>("component"));
+		auto component = Data::GetKey32(file, "component");
+		Require(IsUnset(component) || Search(ids, component), Join("Unknown component ", Data::GetKey(keymap, component)));
+	}
+	for (auto & action : Data::GetPropertySetArray(platform, "custom"))
+	{
+		validate_filter(action, MakeAddress<Data::ArrayOfKey32Property>("components"));
+		for (auto component : Data::GetKey32Array(action, "components"))
+			Require(bool(Search(ids, component)), Join("Unknown component ", Data::GetKey(keymap, component)));
 	}
 }
 
@@ -161,6 +183,36 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 	{
 		File::WriteLine(out, output);
 		return;
+	}
+	auto custom = Data::GetPropertySetArray(platform, "custom");
+	if (custom)
+	{
+		auto actions = Data::AcquirePropertySetArray(manifest, "custom");
+		auto keymap = Data::GetKeyMap(cfg);
+		Array<Key32> ids;
+		for (auto & action : custom)
+		{
+			auto target = Data::AddPropertySet(actions);
+			SetIdentity(target, action, keymap, ids);
+			if (auto components = Data::GetKey32Array(action, "components")) Data::SetKey32Array(target, "components", components);
+			Data::SetBool(target, "automatic", Data::GetBool(action, "automatic"));
+			Data::SetBool(target, "default", Data::GetBool(action, "default"));
+			Data::SetBool(target, "elevated", Data::GetBool(action, "elevated", platform_name == "windows"));
+			auto embed = [&](Key32 key, CString::View source)
+			{
+				auto script = Data::DecodeUTF8(ReadFileBytes(expand_build_path(source)));
+				if (script && script.GetFirst() == 0xfeff) script.Remove(0);
+				Require(bool(script) && !Search(script, L'\0'), Join("Invalid script ", source));
+				if (platform_name == "macos") script = Replace(script, L"\r\n", L"\n");
+				Data::SetWString(target, key, script);
+			};
+			embed("install", Required(action, "install"));
+			if (auto source = Data::GetCString(action, "uninstall"))
+			{
+				Require(platform_name == "windows", "Uninstall scripts require the Windows uninstaller");
+				embed("uninstall", source);
+			}
+		}
 	}
 	Platform::Pack(manifest, cfg, *platform, args, expand_build_path, output, out);
 }

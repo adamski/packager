@@ -1,12 +1,171 @@
 #include "windows.h"
 #include "../locations.h"
 #include "reflex_ext/data/hash.h"
+#include <Windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <sddl.h>
 
 using namespace Reflex;
 
 REFLEX_BEGIN_INTERNAL(Installer)
 
 constexpr WString::View kUninstallerExe = L"Uninstall.exe";
+constexpr WString::View kPipePrefix = L"\\\\.\\pipe\\ReflexSetup-";
+
+UInt32 SendPacket(HANDLE pipe, const Data::PropertySet & packet)
+{
+	auto bytes = Data::EncodePropertySet(Data::kPropertySetFormat, packet);
+	DWORD written;
+	if (!WriteFile(pipe, bytes.GetData(), bytes.GetSize(), &written, nullptr)) return GetLastError();
+	return written == bytes.GetSize() ? ERROR_SUCCESS : ERROR_WRITE_FAULT;
+}
+
+UInt32 ReceivePacket(HANDLE pipe, Data::PropertySet & packet)
+{
+	Data::Archive bytes;
+	DWORD size = 0;
+	for (;;)
+	{
+		constexpr DWORD chunk = 4096;
+		bytes.SetSize(size + chunk);
+		DWORD received = 0;
+		auto ok = ReadFile(pipe, bytes.GetData() + size, chunk, &received, nullptr);
+		auto error = ok ? ERROR_SUCCESS : GetLastError();
+		size += received;
+		if (ok) break;
+		if (error != ERROR_MORE_DATA) return error;
+		if (size >= 1024 * 1024) return ERROR_BUFFER_OVERFLOW;
+	}
+	bytes.SetSize(size);
+	return Data::kPropertySetFormat->Decode(packet, bytes) ? 0 : kInvalidData;
+}
+
+// Only accept the local process created by this invocation of ShellExecuteEx.
+UInt32 StartWorker(HANDLE & pipe, WString & problem)
+{
+	problem = L"Starting the installation worker";
+	GUID guid;
+	auto hr = CoCreateGuid(&guid);
+	if (FAILED(hr)) return UInt32(hr);
+	wchar_t id[39];
+	StringFromGUID2(guid, id, GetArraySize(id));
+	auto channel = WString::View(id, 38);
+	auto name = Join(kPipePrefix, channel);
+	PSECURITY_DESCRIPTOR descriptor;
+	if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+		L"D:P(A;;GA;;;OW)(A;;GA;;;BA)(A;;GA;;;SY)", SDDL_REVISION_1, &descriptor, nullptr)) return GetLastError();
+	SECURITY_ATTRIBUTES security = { sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE };
+	auto server = CreateNamedPipeW(name.GetData(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+		PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 65536, 65536, 0, &security);
+	auto error = server == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+	LocalFree(descriptor);
+	if (error) return error;
+
+	auto exe = Replace(System::GetExecutablePath(), L'/', L'\\');
+	auto args = Join(L"--setup-worker ", channel, L" --terminate-on-assert");
+	SHELLEXECUTEINFOW info{};
+	info.cbSize = sizeof(info);
+	info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+	info.lpVerb = L"runas";
+	info.lpFile = exe.GetData();
+	info.lpParameters = args.GetData();
+	info.nShow = SW_HIDE;
+	problem = L"Administrator approval";
+	if (!ShellExecuteExW(&info)) error = GetLastError();
+	else if (!info.hProcess) error = ERROR_INVALID_HANDLE;
+	else
+	{
+		problem = L"Connecting to the installation worker";
+		// PIPE_NOWAIT lets us notice a worker that exits before opening the pipe.
+		while (true)
+		{
+			if (ConnectNamedPipe(server, nullptr)) continue;
+			error = GetLastError();
+			if (error == ERROR_PIPE_CONNECTED) { error = ERROR_SUCCESS; break; }
+			if (error != ERROR_PIPE_LISTENING) break;
+			if (WaitForSingleObject(info.hProcess, 25) != WAIT_TIMEOUT) { error = ERROR_BROKEN_PIPE; break; }
+		}
+		ULONG pid = 0;
+		DWORD mode = PIPE_READMODE_MESSAGE | PIPE_WAIT;
+		if (!error && !GetNamedPipeClientProcessId(server, &pid)) error = GetLastError();
+		if (!error && pid != GetProcessId(info.hProcess)) error = ERROR_ACCESS_DENIED;
+		if (!error && !SetNamedPipeHandleState(server, &mode, nullptr, nullptr)) error = GetLastError();
+		CloseHandle(info.hProcess);
+	}
+	if (error) CloseHandle(server);
+	else pipe = server;
+	return error;
+}
+
+HANDLE ConnectWorker(WString::View channel)
+{
+	if (channel.size != 38 || channel.GetFirst() != L'{' || !IsUserAnAdmin()) return nullptr;
+	GUID guid;
+	if (FAILED(CLSIDFromString(WString(channel).GetData(), &guid))) return nullptr;
+	auto name = Join(kPipePrefix, channel);
+	auto pipe = CreateFileW(name.GetData(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+		SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+	if (pipe == INVALID_HANDLE_VALUE) return nullptr;
+
+	// The server must be another instance of this setup executable.
+	ULONG pid;
+	auto process = GetNamedPipeServerProcessId(pipe, &pid) ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+	wchar_t image[MAX_PATH];
+	DWORD length = MAX_PATH;
+	DWORD mode = PIPE_READMODE_MESSAGE | PIPE_WAIT;
+	auto exe = Replace(System::GetExecutablePath(), L'/', L'\\');
+	bool valid = process && QueryFullProcessImageNameW(process, 0, image, &length)
+		&& CompareStringOrdinal(image, int(length), exe.GetData(), int(exe.GetSize()), TRUE) == CSTR_EQUAL
+		&& SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr);
+	if (process) CloseHandle(process);
+	if (valid) return pipe;
+	CloseHandle(pipe);
+	return nullptr;
+}
+
+UInt32 RunElevated(HANDLE & pipe, const Data::PropertySet & choices, const Function<void(Float32)> & progress,
+	WString & problem, WString & caption)
+{
+	if (!pipe)
+	{
+		if (auto error = StartWorker(pipe, problem)) return error;
+	}
+	problem = L"Communicating with the installation worker";
+	if (auto error = SendPacket(pipe, choices)) return error;
+	for (;;)
+	{
+		Data::PropertySet packet;
+		if (auto error = ReceivePacket(pipe, packet)) return error;
+		if (auto path = Data::GetWString(packet, "script"))
+		{
+			WString action = Data::GetWString(packet, "problem");
+			auto error = Platform::RunPowerShell(path, Data::GetWStringArray(packet, "environment"), action);
+			Data::PropertySet reply;
+			Data::SetUInt32(reply, "error", error);
+			Data::SetWString(reply, "problem", action);
+			if (auto send_error = SendPacket(pipe, reply)) return send_error;
+		}
+		else if (Data::GetBool(packet, "result"))
+		{
+			problem = Data::GetWString(packet, "problem");
+			if (auto title = Data::GetWString(packet, "caption")) caption = title;
+			return Data::GetUInt32(packet, "error");
+		}
+		else if (progress) progress(Data::GetFloat32(packet, "progress"));
+		else return kInvalidData;
+	}
+}
+
+UInt32 SendResult(HANDLE pipe, UInt32 error, const WString & problem, WString::View caption = {})
+{
+	Data::PropertySet packet;
+	Data::SetBool(packet, "result", true);
+	Data::SetUInt32(packet, "error", error);
+	Data::SetWString(packet, "problem", problem);
+	if (caption) Data::SetWString(packet, "caption", caption);
+	return SendPacket(pipe, packet);
+}
 
 UInt32 WriteFileAt(const WString & path, Data::Archive::View bytes)
 {
@@ -142,22 +301,54 @@ bool Installer::Platform::ReadReceipt(const WString & filename, Data::PropertySe
 	return bytes && Data::kPropertySetFormat->Decode(receipt, bytes) && Data::GetInt32(receipt, "format") == kReceiptVersion;
 }
 
-UInt32 Installer::Platform::InstallFiles(Install & install, Function<void(Float32)> progress, WString & problem)
+UInt32 Installer::Platform::RunScript(void * pipe, const WString & folder, const Data::PropertySet & action, Key32 key, ArrayView<WString> environment, WString & problem)
+{
+	problem = Data::GetWString(action, "name");
+	// Keep the temporary script beside the protected receipt. Windows PowerShell needs a BOM for UTF-8.
+	auto path = Join(folder, L"action-", ToWString(System::GetProcessID()), L".ps1");
+	auto bytes = Data::EncodeUTF8(Join(L"\ufeff", Data::GetWString(action, key)));
+	if (auto error = WriteFileAt(path, bytes)) return error;
+	UInt32 error;
+	if (Data::GetBool(action, "elevated")) error = RunPowerShell(path, environment, problem);
+	else
+	{
+		// The worker owns the protected file until the original process acknowledges execution.
+		Data::PropertySet request, reply;
+		Data::SetWString(request, "script", path);
+		Data::SetWString(request, "problem", problem);
+		Data::SetWStringArray(request, "environment", environment);
+		error = SendPacket(pipe, request);
+		if (!error) error = ReceivePacket(pipe, reply);
+		if (!error)
+		{
+			problem = Data::GetWString(reply, "problem");
+			error = Data::GetUInt32(reply, "error");
+		}
+	}
+	System::Delete(path);
+	return error;
+}
+
+namespace Installer::Platform
+{
+static UInt32 InstallPayload(HANDLE pipe, Install & install, WString & problem)
 {
 	const auto & package = install.package;
 	auto id = GetUTF8String(package, "app_id");
 	auto folder = Join(GetSystemLocation(L"ProgramFiles"), L"/", Data::GetWString(package, "vendor"), L"/Installer/", id, L"/");
 	auto receipt_path = Join(folder, kReceipt);
-	if (!install.next_file && File::Exists(receipt_path))
+	Data::PropertySet receipt;
+	if (File::Exists(receipt_path))
 	{
 		problem = receipt_path;
-		Data::PropertySet previous;
-		if (!ReadReceipt(receipt_path, previous)) return kInvalidData;
-		for (auto & path : Data::GetWStringArray(previous, "files")) install.installed.Push(path);
+		if (!ReadReceipt(receipt_path, receipt)) return kInvalidData;
+		if (!install.next_file)
+			for (auto & path : Data::GetWStringArray(receipt, "files")) install.installed.Push(path);
 	}
 
 	auto files = Data::GetPropertySetArray(package, "files");
 	auto count = files.size;
+	UInt last_percent = 0;
 	UInt32 solid_id = 0;
 	Data::Archive solid_data;
 	StagedSlices staged;
@@ -181,20 +372,13 @@ UInt32 Installer::Platform::InstallFiles(Install & install, Function<void(Float3
 		}
 		else if (auto error = WritePayload(entry, problem, solid_id, solid_data)) return error;
 		Record(install.installed, problem);
-		progress(Float32(install.next_file + 1) / Float32(count + 1));
-	}
-
-	if (auto shortcut = ShortcutTarget(install))
-	{
-		auto target = Destination(install, shortcut);
-		problem = Platform::StartMenuShortcut(package);
-		if (auto error = Platform::CreateShortcut(problem, target)) return error;
-		Record(install.installed, problem);
-		if (install.desktop)
+		auto progress = Float32(install.next_file + 1) / Float32(count + 1);
+		if (UInt(progress * 100) != last_percent)
 		{
-			problem = Platform::DesktopShortcut(package);
-			if (auto error = Platform::CreateShortcut(problem, target)) return error;
-			Record(install.installed, problem);
+			last_percent = UInt(progress * 100);
+			Data::PropertySet packet;
+			Data::SetFloat32(packet, "progress", progress);
+			if (auto error = SendPacket(pipe, packet)) return error;
 		}
 	}
 
@@ -203,18 +387,108 @@ UInt32 Installer::Platform::InstallFiles(Install & install, Function<void(Float3
 	Data::Archive unpacked_uninstaller;
 	if (!Platform::DecompressSolid(Resource(kUninstaller), unpacked_uninstaller)) return kInvalidData;
 	if (auto error = WriteFileAt(uninstaller, unpacked_uninstaller)) return error;
-	Data::PropertySet receipt;
 	Data::SetInt32(receipt, "format", kReceiptVersion);
 	Data::SetWString(receipt, "product", Data::GetWString(package, "product"));
 	Data::SetWString(receipt, "vendor", Data::GetWString(package, "vendor"));
 	Data::SetWStringArray(receipt, "files", install.installed);
-	problem = receipt_path;
-	if (auto error = WriteFileAt(receipt_path, Data::EncodePropertySet(Data::kPropertySetFormat, receipt))) return error;
+	auto save_receipt = [&]()
+	{
+		problem = receipt_path;
+		return WriteFileAt(receipt_path, Data::EncodePropertySet(Data::kPropertySetFormat, receipt));
+	};
+	if (auto error = save_receipt()) return error;
 	if (auto error = Platform::RegisterUninstall(package, id, uninstaller))
 	{
 		problem = L"Uninstall registration";
 		return error;
 	}
-	progress(1);
+	auto environment = ScriptEnvironment(install);
+	for (auto & action : Data::GetPropertySetArray(package, "custom"))
+	{
+		if (!ShouldRunAction(install, action)) continue;
+		if (auto error = RunScript(pipe, folder, action, "install", environment, problem)) return error;
+		auto script = Data::GetWString(action, "uninstall");
+		if (!script) continue;
+
+		// Preserve earlier actions on upgrade, replacing cleanup for an action that ran again.
+		auto actions = Data::AcquirePropertySetArray(receipt, "custom");
+		auto action_id = Data::GetKey32(action, "id");
+		for (UInt i = 0; i < actions->value.GetSize(); ++i)
+		{
+			if (Data::GetKey32(actions->value[i], "id") != action_id) continue;
+			actions->value.Remove(i);
+			break;
+		}
+		auto saved = Data::AddPropertySet(actions);
+		Data::SetKey32(saved, "id", action_id);
+		Data::SetWString(saved, "name", Data::GetWString(action, "name"));
+		Data::SetWString(saved, "uninstall", script);
+		Data::SetBool(saved, "elevated", Data::GetBool(action, "elevated"));
+		Data::SetWStringArray(saved, "environment", environment);
+		if (auto error = save_receipt()) return error;
+	}
 	return 0;
+}
+
+void InstallWorker(WString::View channel, const Reference<Data::PropertySet> & package)
+{
+	auto pipe = ConnectWorker(channel);
+	if (!pipe) return;
+	Install install;
+	install.package = package;
+	Data::PropertySet choices;
+	if (!ReceivePacket(pipe, choices))
+	{
+		LoadChoices(install, choices);
+		// A retry resumes the same selection and file cursor without another UAC prompt.
+		do
+		{
+			WString problem;
+			auto error = InstallPayload(pipe, install, problem);
+			if (SendResult(pipe, error, problem) || !CanRetryInstall(error)) break;
+		} while (!ReceivePacket(pipe, choices));
+	}
+	CloseHandle(pipe);
+}
+
+UInt32 InstallFiles(Install & install, Function<void(Float32)> progress, WString & problem)
+{
+	Data::PropertySet choices;
+	if (!install.worker_pipe) SaveChoices(install, choices);
+	WString caption;
+	auto error = RunElevated(install.worker_pipe, choices, progress, problem, caption);
+	if (!error) progress(1);
+	if (install.worker_pipe && !CanRetryInstall(error))
+	{
+		CloseHandle(install.worker_pipe);
+		install.worker_pipe = nullptr;
+	}
+	return error;
+}
+
+UInt32 UninstallWithElevation(WString::View channel, const Function<UInt32(void *, WString &, WString &)> & uninstall, WString & problem, WString & caption)
+{
+	Data::PropertySet request;
+	if (channel)
+	{
+		auto pipe = ConnectWorker(channel);
+		if (!pipe) return kInvalidData;
+		if (!ReceivePacket(pipe, request))
+		{
+			auto error = uninstall(pipe, problem, caption);
+			SendResult(pipe, error, problem, caption);
+		}
+		CloseHandle(pipe);
+		return 0;
+	}
+	HANDLE pipe = nullptr;
+	auto error = RunElevated(pipe, request, {}, problem, caption);
+	if (pipe) CloseHandle(pipe);
+	return error;
+}
+}
+
+Installer::Install::~Install()
+{
+	if (worker_pipe) CloseHandle(worker_pipe);
 }

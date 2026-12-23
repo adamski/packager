@@ -115,31 +115,51 @@ Reflex::WString Installer::Platform::GetSystemLocation(WString::View id)
 	return {};
 }
 
-Reflex::UInt32 Installer::Platform::CreateShortcut(const WString & path, const WString & exe)
+Reflex::UInt32 Installer::Platform::RunPowerShell(const WString & path, ArrayView<WString> environment, WString & problem)
 {
-	File::MakePath(WString(File::SplitFilename(path).a));
-	// The Reflex worker thread already initializes COM in the multithreaded apartment.
-	IShellLinkW * link = nullptr;
-	auto hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link));
-	if (SUCCEEDED(hr))
+	wchar_t system[MAX_PATH];
+	auto length = GetSystemDirectoryW(system, MAX_PATH);
+	if (!length) return GetLastError();
+	if (length >= MAX_PATH) return ERROR_INSUFFICIENT_BUFFER;
+
+	auto base = GetEnvironmentStringsW();
+	if (!base) return GetLastError();
+	Array<WString> variables(environment);
+	for (auto p = static_cast<const wchar_t *>(base); *p; p += lstrlenW(p) + 1)
 	{
-		auto target = Replace(exe, L'/', L'\\');
-		hr = link->SetPath(target.GetData());
-		if (SUCCEEDED(hr))
-		{
-			IPersistFile * persist = nullptr;
-			hr = link->QueryInterface(IID_PPV_ARGS(&persist));
-			if (SUCCEEDED(hr))
-			{
-				auto filename = Replace(path, L'/', L'\\');
-				hr = persist->Save(filename.GetData(), TRUE);
-				persist->Release();
-			}
-		}
-		link->Release();
+		if (_wcsnicmp(p, L"INSTALL_", 8) != 0) variables.Push(p);
 	}
-	if (SUCCEEDED(hr)) return ERROR_SUCCESS;
-	return HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : UInt32(hr);
+	FreeEnvironmentStringsW(base);
+	Sort(variables, [](const WString & a, const WString & b) { return _wcsicmp(a.GetData(), b.GetData()) < 0; });
+	WString block;
+	for (auto & variable : variables)
+	{
+		block.Append(variable);
+		block.Push(0);
+	}
+	block.Push(0);
+
+	auto exe = Join(WString::View(system, length), L"\\WindowsPowerShell\\v1.0\\powershell.exe");
+	auto command = Join(L"\"", exe, L"\" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"", Replace(path, L'/', L'\\'), L"\"");
+	STARTUPINFOW startup{};
+	startup.cb = sizeof(startup);
+	PROCESS_INFORMATION child{};
+	constexpr DWORD flags = CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
+	if (!CreateProcessW(exe.GetData(), command.GetData(), nullptr, nullptr, FALSE, flags, block.GetData(), system, &startup, &child))
+	{
+		auto error = GetLastError();
+		problem.Append(L" (CreateProcessW, Windows PowerShell)");
+		return error;
+	}
+	CloseHandle(child.hThread);
+	UInt32 error = 0;
+	DWORD status = 0;
+	if (WaitForSingleObject(child.hProcess, INFINITE) == WAIT_FAILED || !GetExitCodeProcess(child.hProcess, &status)) error = GetLastError();
+	CloseHandle(child.hProcess);
+	if (error) return error;
+	if (!status) return 0;
+	problem.Append(Join(L" (PowerShell exit code ", ToWString(UInt32(status)), L")"));
+	return kScriptFailed;
 }
 
 Reflex::UInt32 Installer::Platform::RegisterUninstall(const Data::PropertySet & package, const WString & id, const WString & exe)
@@ -171,17 +191,6 @@ Reflex::UInt32 Installer::Platform::RegisterUninstall(const Data::PropertySet & 
 		if (removed != ERROR_SUCCESS && removed != ERROR_FILE_NOT_FOUND) return removed;
 	}
 	return ERROR_SUCCESS;
-}
-
-Reflex::WString Installer::Platform::StartMenuShortcut(const Data::PropertySet & package)
-{
-	auto name = Data::GetWString(package, "product");
-	return Join(FullPath(FOLDERID_CommonPrograms), L"/", Data::GetWString(package, "vendor"), L"/", name, L"/", name, L".lnk");
-}
-
-Reflex::WString Installer::Platform::DesktopShortcut(const Data::PropertySet & package)
-{
-	return Join(FullPath(FOLDERID_PublicDesktop), L"/", Data::GetWString(package, "product"), L".lnk");
 }
 
 Reflex::UInt32 Installer::Platform::ReplaceDestination(const WString & staged, const WString & path)

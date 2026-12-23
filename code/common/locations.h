@@ -45,8 +45,8 @@ namespace Installer
 			{
 				for (auto & location : locations)
 				{
-					if (GetUTF8String(location, "id") != id) continue;
-					if (auto chosen = Data::GetWString(overrides, Key32(id))) value = chosen;
+					if (Data::GetWString(location, "name") != id) continue;
+					if (auto chosen = Data::GetWString(overrides, Data::GetKey32(location, "id"))) value = chosen;
 					else
 					{
 						auto expression = Data::GetWString(location, "path");

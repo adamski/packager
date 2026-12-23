@@ -4,7 +4,7 @@
 
 REFLEX_BEGIN_INTERNAL(Installer)
 
-UInt32 UninstallFiles(WString & problem, WString & caption)
+UInt32 UninstallFiles(void * pipe, WString & problem, WString & caption)
 {
 	auto exe = File::CorrectStrokes(System::GetExecutablePath());
 	auto folder = WString(File::SplitFilename(exe).a);
@@ -16,6 +16,12 @@ UInt32 UninstallFiles(WString & problem, WString & caption)
 	problem = receipt_path;
 	if (!Platform::ReadReceipt(receipt_path, receipt)) return kInvalidData;
 	caption = Join(L"Uninstall ", Data::GetWString(receipt, "product"));
+	auto actions = Data::GetPropertySetArray(receipt, "custom");
+	for (UInt i = actions.size; i; --i)
+	{
+		auto & action = actions[i - 1];
+		if (auto error = Platform::RunScript(pipe, folder, action, "uninstall", Data::GetWStringArray(action, "environment"), problem)) return error;
+	}
 	for (const auto & path : Data::GetWStringArray(receipt, "files"))
 	{
 		problem = path;
@@ -34,7 +40,10 @@ void Installer::RemoveProduct(const Data::PropertySet & args, System::FileHandle
 	bool silent = Bootstrap::CLI::GetBool(args, "silent");
 	WString problem;
 	WString caption(L"Uninstall");
-	if (auto error = UninstallFiles(problem, caption))
+	auto channel = GetUTF8String(args, "setup-worker");
+	auto error = Platform::UninstallWithElevation(channel, UninstallFiles, problem, caption);
+	if (channel) return;
+	if (error)
 	{
 		auto message = Join(L"Uninstall could not be completed.\n\n", problem, L"\n", ErrorMessage(error));
 		if (Platform::IsLocked(error)) message.Append(L"\n\nClose the application or plug-in host and run the uninstaller again.");

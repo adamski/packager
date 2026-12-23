@@ -75,7 +75,7 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 		UInt resource = kFirstPayload;
 		for (auto & file : files)
 		{
-			auto component = Data::GetCString(file, "component");
+			auto component = Data::GetKey32(file, "component");
 			auto source = expand_build_path(Required(file, "src"));
 			File::RemoveTrailingStroke(source);
 			auto name = File::SplitFilename(source).b;
@@ -96,7 +96,7 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 			auto entry = Data::AddPropertySet(payload);
 			Data::SetWString(entry, "destination", destination);
 			Data::SetWString(entry, "relative_path", name);
-			Data::SetCString(entry, "component", component);
+			Data::SetKey32(entry, "component", component);
 			Data::SetBool(entry, "merge", merge);
 			Data::SetUInt32(entry, "resource", resource++);
 		}

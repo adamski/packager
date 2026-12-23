@@ -1,7 +1,7 @@
 <Project>
   <ItemDefinitionGroup Condition="'$(MSBuildProjectName)' == 'installer_template' Or '$(MSBuildProjectName)' == 'uninstaller_template'">
     <Link>
-      <UACExecutionLevel>RequireAdministrator</UACExecutionLevel>
+      <UACExecutionLevel>AsInvoker</UACExecutionLevel>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(MSBuildProjectName)' == 'packager'">

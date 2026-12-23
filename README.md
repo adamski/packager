@@ -94,10 +94,24 @@ The macOS example release script takes a Developer ID Application identity and a
 ## Installer configuration
 
 - Set `product`, `vendor`, `version`, a unique `app_id`, and `license` pointing to UTF-8 text. Keep the app ID and component IDs stable across releases.
+- Use unquoted, case-sensitive `Key32` identifiers for locations, components and custom actions, such as `id: Core;`. The optional `desc` overrides the displayed ID. Keep `app_id` as a quoted string.
 - Set `output_folder` and `output_filename` in each platform section as needed. The defaults are `output/` beside `installer.cfg` and the product name. Packager always sets the filename extension to `.exe` or `.app` for the current platform. A legacy `output` field supplies both values when the two new fields are omitted.
 - Declare `locations`, `components`, and `files` in each platform section you build. Set `editable: true` on a location to show it on the wizard's **Customise** page. The optional `desc` supplies its label, which defaults to the location ID.
 - Use `$(Product)`, `$(Vendor)`, and configured location IDs in paths. Both platforms provide `$(ProgramFiles)` and `$(AppData)`. On Windows, `$(AppData)` resolves to machine-wide ProgramData. On macOS, the built-ins resolve to `/Applications` and `/Library/Application Support`, and `$(AudioPlugIns)` resolves to `/Library/Audio/Plug-Ins`.
 - Each file entry has `src` and a destination directory `dest`. A file's `component` matches a component ID. Files without a component are always installed. Set `optional: true` on a component to make it selectable. Its optional `desc` supplies the checkbox label, which defaults to the component ID.
+
+### Custom actions
+
+Add a `custom` array inside each platform section. See [example/installer.cfg](example/installer.cfg) and its [scripts](example/scripts/) for Windows shortcuts and the **Launch Standalone** option on both platforms.
+
+- Give each action a unique, stable `id` and an `install` path relative to the cfg. Packager embeds the UTF-8 script. Windows runs Windows PowerShell and macOS runs `/bin/sh`.
+- Each action shows a checkbox on **Ready to Install** unless you set `automatic: true`. Setup restores the last saved selection. With no saved choice the box starts unchecked unless you set `default: true`.
+- Use `components: [VST2, VST3];` to show and run the action if either component is selected. The action runs once even when both match. Omit the filter to apply it to every installation. Files still use a single `component: Core;`.
+- Windows actions run in the elevated worker by default. Set `elevated: false` to run a script in the process that started setup or uninstall. Start setup normally to launch applications as the signed-in user. If you explicitly run setup as administrator, the original process already has administrative privileges. macOS actions run as the current user by default. Set `elevated: true` to request administrator approval.
+- Setup runs selected actions in order after installing files and, on Windows, registering the uninstaller. It waits for each script to exit. A nonzero exit stops the remaining actions and leaves installed files in place. Put launch actions last and start the app without waiting for it to close.
+- On Windows, supply `uninstall` to embed a cleanup script. After each successful action, setup records its cleanup script, privilege setting and installer variables in the receipt. Running the same action again with cleanup replaces its previous record. Uninstall runs cleanup in reverse order before removing files. Scripts should tolerate repeat runs.
+
+Scripts receive `INSTALL_PRODUCT`, `INSTALL_VENDOR`, `INSTALL_VERSION` and `INSTALL_APP_ID`. Each configured location supplies `INSTALL_LOCATION_<id>` with its resolved path, including user edits. Each component supplies `INSTALL_COMPONENT_<id>` with `1` or `0`. Use identifiers that work as shell variable names. The example reads `$env:INSTALL_LOCATION_ExampleLocation` in PowerShell and `$INSTALL_LOCATION_ExampleLocation` in sh.
 
 ### Theme
 
@@ -117,9 +131,11 @@ The Debug template uses simulated installer data and previews the Retry page. Pa
 
 The packager embeds the installer and uninstaller templates, then writes the payload, theme, license, and optional icon into the final EXE as PE resources. Payload blocks use Windows LZMS compression. Sign the final EXE after packaging if distributing a signed installer.
 
-A trailing slash on `src` includes a tree. Use `exclude_types` for bare file extensions and `exclude` for paths relative to the source tree. Use `solid_group` to group files for compression. Mark a single file with `start_menu: true` to enable a Start Menu shortcut and an optional desktop shortcut.
+A trailing slash on `src` includes a tree. Use `exclude_types` for bare file extensions and `exclude` for paths relative to the source tree. Use `solid_group` to group files for compression. Migrate `start_menu: true` to the example's separate Start Menu and desktop actions and adapt their target paths to your application.
 
-Setup replaces files in place and offers Retry when Windows reports a file lock. A failed install can leave files already copied. Uninstall reads the receipt to remove recorded files and shortcuts, then schedules cleanup of the running uninstaller for the next restart. An elevated shell can run `Uninstall.exe --silent` to suppress result dialogs while keeping diagnostics and the exit code.
+The wizard starts with the caller's privileges. When installation begins it requests administrator approval for a second instance of the same EXE. This worker reads its own embedded package, installs files, registers the uninstaller and runs elevated actions. A local named pipe carries choices, progress, script requests and results. The original process runs user actions in sequence and saves preferences on success.
+
+Setup replaces files in place and offers Retry when Windows reports a file lock. The same worker resumes at the locked file. A failed install can leave files already copied. Uninstall uses the same elevation mechanism, reads the receipt to remove recorded files and shortcuts, then schedules cleanup of the running uninstaller for the next restart. An elevated shell can run `Uninstall.exe --silent` to suppress result dialogs while keeping diagnostics and the exit code.
 
 ### macOS
 
@@ -131,4 +147,4 @@ Each payload source keeps its basename. The packaged app stores the manifest, th
 
 Setup stages files on the destination volume before publishing them. Ordinary folders merge by default, keeping existing files that are absent from the payload. Set `replace: true` to replace a whole folder. App and plug-in bundles and other folders with filename extensions require `replace: true`. A failed replacement restores the previous item when possible. Retry reapplies the selected items. Setup asks for administrator approval for system-wide destinations. Custom folders outside those locations need to be writable by the current user. macOS cleanup is manual.
 
-On both platforms, successful installs save component choices, editable locations, and the desktop shortcut option in the vendor's `Installer` preferences. Products from the same vendor share choices by ID.
+On both platforms, successful installs save component choices, editable locations and visible custom checkbox selections in the vendor's `Installer` preferences. Products from the same vendor share choices by ID. Actions hidden by component filters leave previous choices intact.

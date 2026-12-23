@@ -151,10 +151,9 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 			Map<UInt, Array<Pair<UInt, WString>>> groups;
 			UInt resource = kFirstPayload;
 			Data::Archive solid;
-			bool has_shortcut = false;
 			for (auto & file : files)
 			{
-				auto component = Data::GetCString(file, "component");
+				auto component = Data::GetKey32(file, "component");
 				auto source = expand_build_path(Required(file, "src"));
 				auto destination = ConfigPath(Required(file, "dest"));
 				auto expanded = ExpandPath(destination, manifest);
@@ -164,12 +163,10 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 					auto relative = File::RemoveTrailingStroke(Mid(expanded, 3));
 					Require(RelativeFilePath(relative), Join("Invalid destination: ", ToCString(destination)));
 				}
-				auto start_menu = Data::GetBool(file, "start_menu");
+				Require(!Data::GetBool(file, "start_menu"), "Replace start_menu with custom shortcut actions (see example/installer.cfg)");
 				auto group = Data::GetInt32(file, "solid_group");
 				Require(group >= 0, "solid_group must be a positive integer");
 				const bool directory = source.GetLast() == L'/';
-				Require(!start_menu || (!directory && !has_shortcut), "start_menu must mark a single file entry");
-				has_shortcut |= start_menu;
 
 				auto add_file = [&](const WString & filename, WString::View relative)
 				{
@@ -177,8 +174,7 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 					auto entry = Data::AddPropertySet(payload);
 					Data::SetWString(entry, "destination", destination);
 					Data::SetWString(entry, "relative_path", relative);
-					if (start_menu) Data::SetBool(entry, "start_menu", true);
-					Data::SetCString(entry, "component", component);
+					Data::SetKey32(entry, "component", component);
 					if (group) groups.Acquire(UInt(group)).Push(Pair<UInt, WString>{ index, filename });
 					else AddSolidFile(add_resource, entry, resource, solid, filename);
 				};

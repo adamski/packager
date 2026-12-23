@@ -4,7 +4,7 @@ const Installer::Platform::WizardPresentation Installer::Platform::kWizardPresen
 {
 	L"File in Use",
 	L"Close the application and all plug-in hosts before trying again",
-	false
+	true
 };
 
 bool Installer::Platform::HasPackageResources()
