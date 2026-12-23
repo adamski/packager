@@ -148,7 +148,7 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 	Require(bool(config_path), "Specify an installer cfg as the first argument or with --path");
 	auto path = Path(cwd, config_path);
 	Data::PropertySet cfg;
-	Require(Data::kPropertySheetFormat->Decode(cfg, ReadFileBytes(path)), Join("Invalid installer cfg ", ToCString(path)));
+	Require(Data::kPropertySheetFormat->Decode(ReadFileBytes(path), cfg), Join("Invalid installer cfg ", ToCString(path)));
 	Require(!Data::GetCString(args, "artifacts") && !Data::GetCString(args, "factory"), "Set build paths in the installer cfg");
 	auto platform_name = Data::GetCString(args, "platform", Platform::kPackagePlatform);
 	Require(platform_name == Platform::kPackagePlatform, Join("Native packaging is unavailable for ", platform_name));

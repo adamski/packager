@@ -22,7 +22,7 @@ struct ThemeLocator : public File::VirtualFileSystem::Locator
 	ThemeLocator(File::VirtualFileSystem::Lock & lock, Data::Archive::View theme_bytes)
 		: Locator(K32("res"), { 1, 1 }) 
 	{
-		if (Data::kPropertySetFormat->Decode(m_theme, theme_bytes))
+		if (Data::kPropertySetFormat->Decode(theme_bytes, m_theme))
 		{
 			lock.Attach(*this);
 		}
@@ -91,7 +91,7 @@ Reflex::Unretained <Reflex::Object> Reflex::System::App::OnStart(const ArrayView
 		}
 #endif
 
-		Installer::Require(manifest_format->Decode(package, manifest), "invalid manifest");
+		Installer::Require(manifest_format->Decode(manifest, package), "invalid manifest");
 		Installer::Require(Data::GetInt32(package, "format") == Installer::kFormatVersion, "unsupported package version");
 #if defined(REFLEX_OS_WINDOWS)
 		if (auto channel = Installer::GetUTF8String(args, "setup-worker"))

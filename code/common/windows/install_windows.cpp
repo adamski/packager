@@ -38,7 +38,7 @@ UInt32 ReceivePacket(HANDLE pipe, Data::PropertySet & packet)
 		if (size >= 1024 * 1024) return ERROR_BUFFER_OVERFLOW;
 	}
 	bytes.SetSize(size);
-	return Data::kPropertySetFormat->Decode(packet, bytes) ? 0 : kInvalidData;
+	return Data::kPropertySetFormat->Decode(bytes, packet) ? 0 : kInvalidData;
 }
 
 // Only accept the local process created by this invocation of ShellExecuteEx.
@@ -298,7 +298,7 @@ REFLEX_END_INTERNAL
 bool Installer::Platform::ReadReceipt(const WString & filename, Data::PropertySet & receipt)
 {
 	auto bytes = File::Open(filename);
-	return bytes && Data::kPropertySetFormat->Decode(receipt, bytes) && Data::GetInt32(receipt, "format") == kReceiptVersion;
+	return bytes && Data::kPropertySetFormat->Decode(bytes, receipt) && Data::GetInt32(receipt, "format") == kReceiptVersion;
 }
 
 UInt32 Installer::Platform::RunScript(void * pipe, const WString & folder, const Data::PropertySet & action, Key32 key, ArrayView<WString> environment, WString & problem)
