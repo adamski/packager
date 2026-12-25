@@ -76,6 +76,7 @@ package_dmg() (
 	app=$work/image/${setup:t}
 	dmg=$work/release/$name.dmg
 	"$packager" build --path installer.cfg --template "$template" --output-folder "$work/image"
+	codesign --force --options runtime --timestamp --sign "$identity" "$app"/Contents/Helpers/*.app
 	codesign --force --options runtime --timestamp --sign "$identity" "$app"
 	codesign --verify --deep --strict "$app"
 

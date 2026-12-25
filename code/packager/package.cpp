@@ -207,7 +207,6 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 		{
 			auto source = Data::GetCString(cfg_locations[i], Key32(key));
 			if (!source) continue;
-			Require(!macos, "Location scripts are not implemented for macOS");
 			embed_script(*manifest_locations->value[i], Key32(key), source);
 		}
 	}
@@ -216,13 +215,22 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 	Array<WString> remove;
 	for (auto & entry : Data::GetCStringArray(platform, "remove"))
 	{
-		Require(!macos, "remove is not implemented for macOS");
 		auto target = ConfigPath(entry);
 		auto expanded = ExpandPath(target, manifest);
 		Require(System::IsAbsolutePath(expanded) && !Search(target, L'*') && !Search(target, L'?') && expanded.GetLast() != L'/', Join("remove needs exact paths: ", entry));
 		auto parts = Split(Mid(ToView(expanded), windows ? 0 : 1), L'/');
-		Require(parts.GetSize() >= (windows ? 4u : 3u), Join("Refusing to remove a top-level folder: ", entry));
+		// macOS keeps shared folders deeper (/Library/Audio/Plug-Ins), but apps sit one level down.
+		const UInt depth = macos ? (File::GetExtension(expanded) ? 2 : 4) : windows ? 4 : 3;
+		Require(parts.GetSize() >= depth, Join("Refusing to remove a top-level folder: ", entry));
+		auto plugins = Platform::GetSystemLocation(L"AudioPlugIns");
+		Require(!plugins || !Search(expanded, plugins) || File::GetExtension(expanded), Join("Refusing to remove a shared plug-in folder: ", entry));
 		for (auto part : parts) Require(IsPathComponent(part), Join("Invalid path in remove: ", entry));
+		for (auto & location : Data::GetPropertySetArray(manifest, "locations"))
+		{
+			auto folder = Join(ExpandPath(Data::GetWString(location, "path"), manifest), L"/");
+			auto removed = Join(expanded, L"/");
+			Require(!macos || folder.GetSize() < removed.GetSize() || Left(folder, removed.GetSize()) != removed, Join("Refusing to remove a folder this product installs into: ", entry));
+		}
 		remove.Push(target);
 	}
 	Data::SetWStringArray(manifest, "remove", remove);
@@ -243,12 +251,10 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 			Data::SetBool(target, "default", Data::GetBool(action, "default"));
 			Data::SetBool(target, "elevated", Data::GetBool(action, "elevated", platform_name == "windows"));
 			Data::SetBool(target, "required", Data::GetBool(action, "required", true));
-			Require(!macos || Data::GetBool(action, "required", true), "Optional actions are not implemented for macOS");
 			Require(platform_name != "linux" || !Data::GetBool(action, "elevated"), "Linux installers run without administrator rights");
 			embed_script(target, "install", Required(action, "install"));
 			if (auto source = Data::GetCString(action, "uninstall"))
 			{
-				Require(!macos, "macOS has no uninstaller to run this script");
 				embed_script(target, "uninstall", source);
 			}
 		}

@@ -107,20 +107,18 @@ Add a `custom` array inside each platform section. See [example/installer.cfg](e
 - Give each action a unique, stable `id` and an `install` path relative to the cfg. Packager embeds the UTF-8 script. Windows runs Windows PowerShell and macOS runs `/bin/sh`.
 - Each action shows a checkbox on **Ready to Install** unless you set `automatic: true`. Setup restores the last saved selection. With no saved choice the box starts unchecked unless you set `default: true`.
 - Use `components: [VST2, VST3];` to show and run the action if either component is selected. The action runs once even when both match. Omit the filter to apply it to every installation. Files still use a single `component: Core;`.
-- Windows actions run in the elevated worker by default. Set `elevated: false` to run a script in the process that started setup or uninstall. Start setup normally to launch applications as the signed-in user. If you explicitly run setup as administrator, the original process already has administrative privileges. macOS actions run as the current user by default. Set `elevated: true` to request administrator approval.
+- Windows actions run in the elevated worker by default. Set `elevated: false` to run a script in the process that started setup or uninstall. Start setup normally to launch applications as the signed-in user. If you explicitly run setup as administrator, the original process already has administrative privileges. macOS actions run as the current user by default. Set `elevated: true` to run one as root. Elevated actions run before user actions, so that setup asks for the password once.
 - Setup runs selected actions in order after installing files and, on Windows, registering the uninstaller. It waits for each script to exit. A nonzero exit stops the remaining actions and leaves installed files in place. Put launch actions last and start the app without waiting for it to close.
-- On Windows, supply `uninstall` to embed a cleanup script. After each successful action, setup records its cleanup script, privilege setting and installer variables in the receipt. Running the same action again with cleanup replaces its previous record. Uninstall runs cleanup in reverse order before removing files. Scripts should tolerate repeat runs.
+- Supply `uninstall` to embed a cleanup script. After each successful action, setup records its cleanup script, privilege setting and installer variables in the receipt. Running the same action again with cleanup replaces its previous record. Uninstall runs cleanup in reverse order before removing files. Scripts should tolerate repeat runs.
 
 Scripts receive `INSTALL_PRODUCT`, `INSTALL_VENDOR`, `INSTALL_VERSION` and `INSTALL_APP_ID`. Each configured location supplies `INSTALL_LOCATION_<id>` with its resolved path, including user edits. Each component supplies `INSTALL_COMPONENT_<id>` with `1` or `0`. Use identifiers that work as shell variable names. The example reads `$env:INSTALL_LOCATION_ExampleLocation` in PowerShell and `$INSTALL_LOCATION_ExampleLocation` in sh.
 
 ### Cleanup, shared files and checks
 
-These work on Windows and Linux. The packager reports an error if a macOS section uses one that macOS does not have yet.
-
 - `remove: ["$(CLAP)/Old Name.clap"];` in a platform section deletes exact paths before copying. Paths can use locations. Wildcards and top-level folders are refused.
-- `remove_previous: true;` deletes everything the last version installed, so a component left unticked goes away. On Windows, setup looks for files in use before it deletes anything. On Linux it unpacks the new version first.
+- `remove_previous: true;` deletes everything the last version installed, so a component left unticked goes away. On Windows, setup looks for files in use before it deletes anything. On Linux and macOS it unpacks the new version first.
 - `keep: true;` on a file leaves it in place on uninstall. Use it for files shared with other products.
-- `newer_only: true;` on a file (Windows) skips it when the installed copy has a higher version.
+- `newer_only: true;` on a file (Windows and macOS) skips it when the installed copy has a higher version. macOS compares `CFBundleVersion`.
 - `detect` on a location is a script that prints its default folder. Printing nothing keeps `path`. Exit code 1 means the folder does not exist on this machine, and components that need it are shown as not found.
 - `check` on a location is a script that prints a warning about the chosen folder. The text appears on **Ready to Install**.
 - `required: false;` on a custom action lets setup finish when the action fails, and shows its output on the last page. On Windows, exit code 3010 asks for a restart.
@@ -135,7 +133,7 @@ These work on Windows and Linux. The packager reports an error if a macOS sectio
 Setup.exe --silent [--components "A,B"] [--actions "C,D"|none] [--log C:/path/log.txt]
 ```
 
-Without `--components`, setup installs the defaults. The exit code is 0 when installed, 3010 when a restart is needed and 1 on failure. On Linux the uninstaller also accepts `--silent`. Not tested on macOS.
+Without `--components`, setup installs the defaults. The exit code is 0 when installed, 3010 when a restart is needed and 1 on failure. On Linux and macOS the uninstaller also accepts `--silent`. On macOS, run the executable inside the setup app. It needs `sudo` when it installs outside the home folder, and fails without changing anything otherwise.
 
 ### Theme
 
@@ -169,7 +167,13 @@ Set the optional `icon` field in the `macos` section to an `.icns` file. The pac
 
 Each payload source keeps its basename. The packaged app stores the manifest, theme, license, and payload ZIP archives in `Contents/Resources/InstallerPayload`. The archives preserve bundle modes, symlinks, resource metadata, and product signatures.
 
-Setup stages files on the destination volume before publishing them. Ordinary folders merge by default, keeping existing files that are absent from the payload. Set `replace: true` to replace a whole folder. App and plug-in bundles and other folders with filename extensions require `replace: true`. A failed replacement restores the previous item when possible. Retry reapplies the selected items. Setup asks for administrator approval for system-wide destinations. Custom folders outside those locations need to be writable by the current user. macOS cleanup is manual.
+Setup stages files on the destination volume before publishing them. Ordinary folders merge by default, keeping existing files that are absent from the payload. Set `replace: true` to replace a whole folder. App and plug-in bundles and other folders with filename extensions require `replace: true`. A failed replacement restores the previous item when possible. Retry reapplies the selected items. Setup asks for administrator approval for system-wide destinations. It does everything that needs approval in one step, so it asks for the password once. Custom folders need approval too when the current user cannot write to them.
+
+A trailing slash on `src` merges the contents of that folder into `dest`.
+
+For system-wide destinations setup follows a symlinked folder only when root owns the link and only root can replace it. Other links stop the installation before anything changes.
+
+Setup installs `Uninstall <Product>.app` in `/Applications/Utilities`, or in `~/Applications` when nothing needed approval. Custom actions receive its path in `INSTALL_UNINSTALLER`. The packager puts it in `Contents/Helpers` of the setup app. Sign it before you sign the setup app.
 
 ### Linux
 

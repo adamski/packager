@@ -9,6 +9,7 @@ Reflex::Int32 Installer::InstallSilently(const Data::PropertySet & args, const R
 {
 	Install install;
 	install.package = package;
+	install.silent = true;
 	DetectLocations(install);
 	Data::PropertySet choices;
 	WString log;

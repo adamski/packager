@@ -101,11 +101,12 @@ Reflex::Unretained <Reflex::Object> Reflex::System::App::OnStart(const ArrayView
 
 		if (Data::GetBool(args, "silent"))
 		{
-#if defined(REFLEX_OS_LINUX)
+#if !defined(REFLEX_OS_WINDOWS)
 			if (Data::GetBool(package, "uninstaller"))
 			{
 				Installer::Install install;
 				install.package = package;
+				install.silent = true;
 				WString problem;
 				System::Detail::Terminate(Installer::Platform::UninstallFiles(install, problem) ? 1 : 0);
 			}

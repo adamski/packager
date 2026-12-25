@@ -219,7 +219,7 @@ void AppImpl::Install()
 		[[maybe_unused]] auto fuck_xcode = retry;
 #endif
 		const auto start = System::GetElapsedTime();
-#if defined(REFLEX_OS_LINUX)
+#if !defined(REFLEX_OS_WINDOWS)
 		if (IsUninstaller()) error = Platform::UninstallFiles(m_install, problem);
 		else
 #endif

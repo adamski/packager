@@ -24,6 +24,7 @@ staged_app="$work/image/Example Setup.app"
 staged_dmg="$work/ExampleSetup.dmg"
 
 ditto "$app" "$staged_app"
+codesign --force --options runtime --timestamp --sign "$identity" "$staged_app"/Contents/Helpers/*.app
 codesign --force --options runtime --timestamp --sign "$identity" "$staged_app"
 codesign --verify --deep --strict "$staged_app"
 hdiutil create -quiet -format UDZO -volname "Example Setup" -srcfolder "$work/image" "$staged_dmg"

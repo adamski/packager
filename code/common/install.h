@@ -20,6 +20,8 @@ namespace Installer
 		WString notes;					// problems that did not stop the installation
 		bool restart = false;
 		bool cleaned = false;
+		bool silent = false;
+		Array<WString> obsolete;		// macOS: what to remove, kept for a retry
 #if defined(REFLEX_OS_WINDOWS)
 		void * worker_pipe = nullptr;
 		~Install();
@@ -53,9 +55,11 @@ namespace Installer
 		WString CheckLocation(const Install & install, const Data::PropertySet & location);
 		UInt32 InstallFiles(Install & install, Function<void(Float32)> progress, WString & problem);
 		WString ErrorMessage(UInt32 error);
-#if defined(REFLEX_OS_LINUX)
-		// The wizard is also the uninstaller here. Windows has its own program and macOS has none.
+#if !defined(REFLEX_OS_WINDOWS)
+		// The wizard is also the uninstaller here. Windows has its own program.
 		UInt32 UninstallFiles(Install & install, WString & problem);
+#endif
+#if defined(REFLEX_OS_LINUX)
 		void PrepareInstall(Install & install);
 #endif
 	}
