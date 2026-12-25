@@ -135,6 +135,16 @@ Setup.exe --silent [--components "A,B"] [--actions "C,D"|none] [--log C:/path/lo
 
 Without `--components`, setup installs the defaults. The exit code is 0 when installed, 3010 when a restart is needed and 1 on failure. On Linux and macOS the uninstaller also accepts `--silent`. On macOS, run the executable inside the setup app. It needs `sudo` when it installs outside the home folder, and fails without changing anything otherwise.
 
+### Offer a newer installer
+
+The wizard can look for a newer version of itself and offer it on the first page. Packager has no idea where a product publishes its releases, so the product's build supplies that part: a source file that implements [`Installer::Updater`](code/installer/updater.h), built in with
+
+```text
+reflex generate linux --variables 'UPDATER_SOURCE: "code/installer/updater_product.cpp";'
+```
+
+The offer uses the `Notes` style of the `Welcome` page, with a `Notice` for the text and an `UpdateButton`.
+
 ### Theme
 
 Set `theme_path` to a directory containing `styles.glx` at its root. The packager embeds the directory and preserves its subfolders. Reference assets with the `:res:Installer/` prefix, such as `:res:Installer/logo.svg`. The [example stylesheet](example/theme/styles.glx) shows the wizard's style IDs, including `header`, `body`, `footer`, and the page aliases.

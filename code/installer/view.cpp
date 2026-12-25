@@ -1,5 +1,6 @@
 #include "app.h"
 #include "platform_ui.h"
+#include "updater.h"
 
 namespace Installer
 {
@@ -92,6 +93,61 @@ Unretained<GLX::Button> CreateButton(WString::View name, Key32 id, Key32 style_i
 	return button;
 }
 
+// The welcome text, and below it the offer of a newer installer once the updater finds one.
+Unretained<GLX::Object> CreateWelcome(App & app, const Reference<Updater> & updater)
+{
+	auto body = New<GLX::Object>();
+	GLX::SetFlow(body, GLX::kFlowY);
+	GLX::SetOnStyle(body, {}, Bind(&AutoStyle, body, _P1));
+	SetStyleID(body, "Notes");
+
+	auto notice = GLX::AddInline(body, New<GLX::Object>());
+	notice->SetProperty(GLX::kvalue, GLX::Text::Create(app.GetWelcome(), true));
+	SetStyleID(notice, "Notice");
+
+	struct Offer : public Object
+	{
+		Reference<GLX::Object> text;
+		Reference<GLX::Button> button;
+		Updater::Status shown;
+	};
+	auto offer = Make<Offer>();
+	GLX::AttachAnimationClock(body, "update", [&app, updater, offer, body = NoRetain(body)](Float32)
+	{
+		auto status = updater->GetStatus();
+		if (status.phase == offer->shown.phase && status.percent == offer->shown.percent) return;
+		if (status.phase == Updater::kNone) return;
+		if (offer->shown.phase == Updater::kNone)
+		{
+			offer->text = GLX::AddInline(body, New<GLX::Object>());
+			SetStyleID(offer->text, "Notice");
+			offer->button = GLX::AddInline(body, CreateButton({}, {}, "UpdateButton"));
+			GLX::BindClick(offer->button, [updater]() { updater->Download(); });
+			AutoStyle(body, body->GetStyle());
+		}
+		offer->shown = status;
+
+		auto message = Join(L"Version ", status.version, L" is available. This installer has version ", app.GetVersion(), L".");
+		WString action = Join(L"Get version ", status.version);
+		if (status.phase == Updater::kReady)
+		{
+			if (updater->Open())
+			{
+				System::App::Quit();
+				return;
+			}
+			status.phase = Updater::kFailed;
+		}
+		if (status.phase == Updater::kDownloading) action = Join(L"Downloading ", ToWString(status.percent), L"%");
+		if (status.phase == Updater::kFailed) message = Join(L"Version ", status.version, L" could not be downloaded. Try again, or continue with version ", app.GetVersion(), L".");
+		GLX::SetMultiLineText(offer->text, message);
+		GLX::SetText(offer->button, action);
+		GLX::Activate(offer->button, status.phase != Updater::kDownloading);
+		body->Realign();
+	});
+	return body;
+}
+
 REFLEX_END_INTERNAL
 
 Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
@@ -136,12 +192,9 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 			return CreatePage(Join(L"Uninstall ", name), L"This removes the program from your computer. Your documents and settings are kept");
 		});
 	}
-	else dialog->RegisterPage(kWelcome, kExit, kLegal, { .prev = L"Cancel" }, [&app, name](GLX::FlowDialog &)
+	else dialog->RegisterPage(kWelcome, kExit, kLegal, { .prev = L"Cancel" }, [&app, name, updater = Reference<Updater>(Updater::Create(app.GetVersion()))](GLX::FlowDialog &)
 	{
-		auto notice = New<GLX::Object>();
-		notice->SetProperty(GLX::kvalue, GLX::Text::Create(app.GetWelcome(), true));
-		SetStyleID(notice, "Notice");
-		return CreatePage(Join(L"Welcome to ", name, L" Setup"), Join(L"This wizard will install version ", app.GetVersion(), L" on your computer"), notice);
+		return CreatePage(Join(L"Welcome to ", name, L" Setup"), Join(L"This wizard will install version ", app.GetVersion(), L" on your computer"), CreateWelcome(app, updater));
 	});
 
 	dialog->RegisterPage(kLegal, kWelcome, kDisabled, {}, [&app, accepted](GLX::FlowDialog & dlg)
