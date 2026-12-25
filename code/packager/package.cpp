@@ -86,6 +86,7 @@ void Installer::Packaging::MakeManifest(Data::PropertySet & manifest, const Data
 		if (key == "app_id") Data::SetCString(manifest, Key32(key), text);
 		else Data::SetWString(manifest, Key32(key), value);
 	}
+	if (auto welcome = GetUTF8String(cfg, "welcome")) Data::SetWString(manifest, "welcome", welcome);
 	auto manifest_locations = Data::AcquirePropertySetArray(manifest, "locations");
 	auto keymap = Data::GetKeyMap(cfg);
 	Array<Key32> location_ids;
@@ -150,6 +151,8 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 	auto path = Path(cwd, config_path);
 	Data::PropertySet cfg;
 	Require(Data::kPropertySheetFormat->Decode(ReadFileBytes(path), cfg), Join("Invalid installer cfg ", ToCString(path)));
+	// CI builds every version from one cfg.
+	if (auto version = Data::GetCString(args, "version")) Data::SetCString(cfg, "version", version);
 	Require(!Data::GetCString(args, "artifacts") && !Data::GetCString(args, "factory"), "Set build paths in the installer cfg");
 	auto platform_name = Data::GetCString(args, "platform", Platform::kPackagePlatform);
 	Require(platform_name == Platform::kPackagePlatform, Join("Native packaging is unavailable for ", platform_name));

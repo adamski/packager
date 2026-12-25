@@ -23,6 +23,8 @@ public:
 	AppImpl(const Reference<Data::PropertySet> & package, bool preview);
 
 	bool IsValid() const override { return m_valid; }
+	WString::View GetVersion() const override { return Data::GetWString(m_install.package, "version"); }
+	WString::View GetWelcome() const override { return Data::GetWString(m_install.package, "welcome"); }
 	bool IsUninstaller() const override { return Data::GetBool(m_install.package, "uninstaller"); }
 	Pair<WString> GetProduct() const override;
 	WString GetLegalText() const override;

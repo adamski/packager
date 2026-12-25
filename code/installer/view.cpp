@@ -110,6 +110,14 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		return true;
 	});
 
+	// The window starts out named after this program, which is "Installer" for every product.
+	GLX::AttachAnimationClock(dialog, "window_title", [dialog = NoRetain(dialog), title = Join(app.GetProduct().b, L" Setup")](Float32) mutable
+	{
+		if (!title) return;
+		dialog->GetWindow()->SetTitle(title);
+		title.Clear();
+	});
+
 	if (!app.IsValid())
 	{
 		dialog->RegisterPage(kFailed, kDisabled, kExit, { .next = L"Finish" }, [](GLX::FlowDialog &)
@@ -128,9 +136,12 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 			return CreatePage(Join(L"Uninstall ", name), L"This removes the program from your computer. Your documents and settings are kept");
 		});
 	}
-	else dialog->RegisterPage(kWelcome, kExit, kLegal, { .prev = L"Cancel" }, [name](GLX::FlowDialog &)
+	else dialog->RegisterPage(kWelcome, kExit, kLegal, { .prev = L"Cancel" }, [&app, name](GLX::FlowDialog &)
 	{
-		return CreatePage(Join(L"Welcome to ", name, L" Setup"), Join(L"This wizard will install ", name, L" on your computer"));
+		auto notice = New<GLX::Object>();
+		notice->SetProperty(GLX::kvalue, GLX::Text::Create(app.GetWelcome(), true));
+		SetStyleID(notice, "Notice");
+		return CreatePage(Join(L"Welcome to ", name, L" Setup"), Join(L"This wizard will install ", name, L" ", app.GetVersion(), L" on your computer"), notice);
 	});
 
 	dialog->RegisterPage(kLegal, kWelcome, kDisabled, {}, [&app, accepted](GLX::FlowDialog & dlg)

@@ -283,6 +283,7 @@ Reflex::UInt32 Installer::Platform::InstallFiles(Install & install, Function<voi
 		return WriteFile(receipt_path, Data::EncodePropertySet(Data::kPropertySetFormat, receipt), 0644);
 	};
 	Data::SetInt32(receipt, "format", Linux::kReceiptVersion);
+	Data::SetWString(receipt, "version", Data::GetWString(package, "version"));
 	Data::SetWStringArray(receipt, "files", install.installed);
 	Data::SetWStringArray(receipt, "folders", install.folders);
 	if (auto failure = save_receipt()) return failure;

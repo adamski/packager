@@ -465,6 +465,7 @@ static UInt32 InstallPayload(HANDLE pipe, Install & install, WString & problem)
 	if (auto error = WriteFileAt(uninstaller, unpacked_uninstaller)) return error;
 	Data::SetInt32(receipt, "format", kReceiptVersion);
 	Data::SetWString(receipt, "product", Data::GetWString(package, "product"));
+	Data::SetWString(receipt, "version", Data::GetWString(package, "version"));
 	Data::SetWString(receipt, "vendor", Data::GetWString(package, "vendor"));
 	Data::SetWStringArray(receipt, "files", install.installed);
 	Data::SetWStringArray(receipt, "folders", install.folders);

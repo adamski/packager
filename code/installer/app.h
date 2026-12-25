@@ -16,6 +16,8 @@ namespace Installer
 
 		virtual bool IsValid() const = 0;
 		virtual bool IsUninstaller() const = 0;
+		virtual WString::View GetVersion() const = 0;
+		virtual WString::View GetWelcome() const = 0;
 		virtual Pair<WString> GetProduct() const = 0;
 		virtual WString GetLegalText() const = 0;
 
