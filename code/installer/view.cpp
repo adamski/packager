@@ -141,7 +141,7 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		auto notice = New<GLX::Object>();
 		notice->SetProperty(GLX::kvalue, GLX::Text::Create(app.GetWelcome(), true));
 		SetStyleID(notice, "Notice");
-		return CreatePage(Join(L"Welcome to ", name, L" Setup"), Join(L"This wizard will install ", name, L" ", app.GetVersion(), L" on your computer"), notice);
+		return CreatePage(Join(L"Welcome to ", name, L" Setup"), Join(L"This wizard will install version ", app.GetVersion(), L" on your computer"), notice);
 	});
 
 	dialog->RegisterPage(kLegal, kWelcome, kDisabled, {}, [&app, accepted](GLX::FlowDialog & dlg)
