@@ -29,6 +29,10 @@ namespace Installer
 		virtual void EnumerateActions(const ActionFn & fn) const = 0;
 		virtual bool ToggleAction(Key32 id) = 0;
 
+		virtual WString GetWarnings() const = 0;
+		virtual WString GetNotes() const = 0;
+		virtual bool NeedsRestart() const = 0;
+
 		virtual bool CanInstall() const = 0;
 		virtual void Install() = 0;
 		virtual bool IsBusy() const = 0;

@@ -146,6 +146,11 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 		EmbedWindowsPackage(staging, icon, [&](const AddPackageResource & add_resource)
 		{
 			Data::SetBool(manifest, "upgrade_inno_in_place", Data::GetBool(platform, "upgrade_inno_in_place"));
+			if (auto inno_id = GetUTF8String(platform, "replaces_inno"))
+			{
+				Require(IsPathComponent(inno_id), "replaces_inno needs the AppId of the Inno Setup installer");
+				Data::SetWString(manifest, "replaces_inno", inno_id);
+			}
 
 			auto payload = Data::AcquirePropertySetArray(manifest, "files");
 			Map<UInt, Array<Pair<UInt, WString>>> groups;
@@ -175,6 +180,14 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 					Data::SetWString(entry, "destination", destination);
 					Data::SetWString(entry, "relative_path", relative);
 					Data::SetKey32(entry, "component", component);
+					Data::SetBool(entry, "keep", Data::GetBool(file, "keep"));
+					if (Data::GetBool(file, "newer_only"))
+					{
+						auto version = Platform::GetFileVersion(filename);
+						Require(version != 0, Join("newer_only needs a file with version information: ", ToCString(filename)));
+						Data::SetUInt32(entry, "version_high", UInt32(version >> 32));
+						Data::SetUInt32(entry, "version_low", UInt32(version));
+					}
 					if (group) groups.Acquire(UInt(group)).Push(Pair<UInt, WString>{ index, filename });
 					else AddSolidFile(add_resource, entry, resource, solid, filename);
 				};

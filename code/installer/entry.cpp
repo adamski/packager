@@ -101,6 +101,10 @@ Reflex::Unretained <Reflex::Object> Reflex::System::App::OnStart(const ArrayView
 		}
 #endif
 
+#if defined(REFLEX_OS_WINDOWS)
+		if (Data::GetBool(args, "silent")) System::Detail::Terminate(Installer::Platform::InstallSilently(args, package));
+#endif
+
 		auto vendor_utf8 = Data::EncodeUTF8(Data::GetWString(package, "vendor"));
 		CString vendor = Data::Unpack<CString::View>(vendor_utf8);
 		Installer::Require(True(vendor), "undefined vendor");

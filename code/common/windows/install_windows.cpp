@@ -125,7 +125,7 @@ HANDLE ConnectWorker(WString::View channel)
 }
 
 UInt32 RunElevated(HANDLE & pipe, const Data::PropertySet & choices, const Function<void(Float32)> & progress,
-	WString & problem, WString & caption)
+	WString & problem, WString & caption, Install * install = nullptr)
 {
 	if (!pipe)
 	{
@@ -150,6 +150,11 @@ UInt32 RunElevated(HANDLE & pipe, const Data::PropertySet & choices, const Funct
 		{
 			problem = Data::GetWString(packet, "problem");
 			if (auto title = Data::GetWString(packet, "caption")) caption = title;
+			if (install)
+			{
+				install->notes = Data::GetWString(packet, "notes");
+				install->restart = Data::GetBool(packet, "restart");
+			}
 			return Data::GetUInt32(packet, "error");
 		}
 		else if (progress) progress(Data::GetFloat32(packet, "progress"));
@@ -157,9 +162,31 @@ UInt32 RunElevated(HANDLE & pipe, const Data::PropertySet & choices, const Funct
 	}
 }
 
-UInt32 SendResult(HANDLE pipe, UInt32 error, const WString & problem, WString::View caption = {})
+// Detection and check scripts run before elevation, in the session and account of the person installing.
+UInt32 RunUserScript(const Install & install, WString::View script, WString & output)
+{
+	wchar_t temp[MAX_PATH + 1];
+	GUID guid;
+	wchar_t id[39];
+	auto length = GetTempPathW(MAX_PATH, temp);
+	if (!length || length > MAX_PATH || FAILED(CoCreateGuid(&guid))) return Platform::kWriteFailed;
+	StringFromGUID2(guid, id, GetArraySize(id));
+	auto path = File::CorrectStrokes(Join(WString::View(temp, length), L"setup-", WString::View(id + 1, 36), L".ps1"));
+	if (!File::Save(path, Data::EncodeUTF8(Join(L"\ufeff[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false\r\n", script)))) return Platform::kWriteFailed;
+	WString problem;
+	auto error = Platform::RunPowerShell(path, ScriptEnvironment(install), problem, &output);
+	System::Delete(path);
+	return error;
+}
+
+UInt32 SendResult(HANDLE pipe, UInt32 error, const WString & problem, WString::View caption = {}, const Install * install = nullptr)
 {
 	Data::PropertySet packet;
+	if (install)
+	{
+		Data::SetWString(packet, "notes", install->notes);
+		Data::SetBool(packet, "restart", install->restart);
+	}
 	Data::SetBool(packet, "result", true);
 	Data::SetUInt32(packet, "error", error);
 	Data::SetWString(packet, "problem", problem);
@@ -199,6 +226,18 @@ UInt32 WritePayload(const Data::PropertySet & entry, const WString & path, UInt3
 	}
 	if (Data::CRC32(bytes) != Data::GetUInt32(entry, "checksum")) return kInvalidData;
 	return WriteFileAt(path, bytes);
+}
+
+// Remembers which folders do not exist yet, so uninstall removes only the ones setup created. Folders inside the
+// vendor's own folder count as ours even when an earlier installer created them.
+void RecordFolders(Array<WString> & folders, WString::View file, WString::View vendor_folder)
+{
+	auto folder = WString(File::RemoveTrailingStroke(File::SplitFilename(file).a));
+	while (folder.GetSize() > 3 && (!File::Exists(folder) || (folder.GetSize() > vendor_folder.size && Left(ToView(folder), vendor_folder.size) == vendor_folder)))
+	{
+		if (!Search(folders, folder)) folders.Push(folder);
+		folder = WString(File::RemoveTrailingStroke(File::SplitFilename(folder).a));
+	}
 }
 
 void Record(Array<WString> & paths, const WString & path)
@@ -336,14 +375,45 @@ static UInt32 InstallPayload(HANDLE pipe, Install & install, WString & problem)
 	const auto & package = install.package;
 	auto id = GetUTF8String(package, "app_id");
 	auto folder = Join(GetSystemLocation(L"ProgramFiles"), L"/", Data::GetWString(package, "vendor"), L"/Installer/", id, L"/");
+	auto vendor_folder = Join(GetSystemLocation(L"ProgramFiles"), L"/", Data::GetWString(package, "vendor"), L"/");
 	auto receipt_path = Join(folder, kReceipt);
 	Data::PropertySet receipt;
+	Array<WString> obsolete;
 	if (File::Exists(receipt_path))
 	{
 		problem = receipt_path;
 		if (!ReadReceipt(receipt_path, receipt)) return kInvalidData;
-		if (!install.next_file)
-			for (auto & path : Data::GetWStringArray(receipt, "files")) install.installed.Push(path);
+		if (!install.next_file && !install.cleaned)
+		{
+			install.folders = Data::GetWStringArray(receipt, "folders");
+			for (auto & path : Data::GetWStringArray(receipt, "files"))
+			{
+				if (!Data::GetBool(package, "remove_previous")) install.installed.Push(path);
+				else obsolete.Push(path);
+			}
+		}
+	}
+	if (!install.cleaned)
+	{
+		for (auto & target : Data::GetWStringArray(package, "remove"))
+		{
+			// A location that was not found leaves nothing to remove there.
+			auto path = File::CorrectStrokes(ExpandPath(install, target));
+			if (!System::IsAbsolutePath(path)) continue;
+			Record(obsolete, path);
+		}
+		// Look for files in use before deleting anything, so stopping here leaves the installed version working.
+		for (auto & path : obsolete)
+		{
+			problem = path;
+			if (IsInUse(path)) return ERROR_SHARING_VIOLATION;
+		}
+		for (auto & path : obsolete)
+		{
+			problem = path;
+			if (auto error = RemoveTree(path)) return error;
+		}
+		install.cleaned = true;
 	}
 
 	auto files = Data::GetPropertySetArray(package, "files");
@@ -359,6 +429,9 @@ static UInt32 InstallPayload(HANDLE pipe, Install & install, WString & problem)
 		auto path = Destination(install, entry);
 		problem = path;
 		if (!problem) return kInvalidData;
+		auto version = (UInt64(Data::GetUInt32(entry, "version_high")) << 32) | Data::GetUInt32(entry, "version_low");
+		if (version && GetFileVersion(path) > version) continue;
+		RecordFolders(install.folders, path, vendor_folder);
 		if (Data::GetBool(entry, "sliced"))
 		{
 			if (!staged.files.GetSize())
@@ -371,7 +444,7 @@ static UInt32 InstallPayload(HANDLE pipe, Install & install, WString & problem)
 			temp.Clear();
 		}
 		else if (auto error = WritePayload(entry, problem, solid_id, solid_data)) return error;
-		Record(install.installed, problem);
+		if (!Data::GetBool(entry, "keep")) Record(install.installed, problem);
 		auto progress = Float32(install.next_file + 1) / Float32(count + 1);
 		if (UInt(progress * 100) != last_percent)
 		{
@@ -382,6 +455,9 @@ static UInt32 InstallPayload(HANDLE pipe, Install & install, WString & problem)
 		}
 	}
 
+	Sort(install.folders, [](const WString & a, const WString & b) { return a.GetSize() > b.GetSize(); });
+	for (auto & path : install.folders) RemoveEmptyFolder(path);
+
 	auto uninstaller = Join(folder, kUninstallerExe);
 	problem = uninstaller;
 	Data::Archive unpacked_uninstaller;
@@ -391,6 +467,7 @@ static UInt32 InstallPayload(HANDLE pipe, Install & install, WString & problem)
 	Data::SetWString(receipt, "product", Data::GetWString(package, "product"));
 	Data::SetWString(receipt, "vendor", Data::GetWString(package, "vendor"));
 	Data::SetWStringArray(receipt, "files", install.installed);
+	Data::SetWStringArray(receipt, "folders", install.folders);
 	auto save_receipt = [&]()
 	{
 		problem = receipt_path;
@@ -402,11 +479,19 @@ static UInt32 InstallPayload(HANDLE pipe, Install & install, WString & problem)
 		problem = L"Uninstall registration";
 		return error;
 	}
+	if (auto inno_id = Data::GetWString(package, "replaces_inno")) RemoveInnoRegistration(inno_id);
 	auto environment = ScriptEnvironment(install);
 	for (auto & action : Data::GetPropertySetArray(package, "custom"))
 	{
 		if (!ShouldRunAction(install, action)) continue;
-		if (auto error = RunScript(pipe, folder, action, "install", environment, problem)) return error;
+		auto error = RunScript(pipe, folder, action, "install", environment, problem);
+		if (error == kRestartRequired) install.restart = true;
+		else if (error && Data::GetBool(action, "required", true)) return error;
+		else if (error)
+		{
+			install.notes.Append(Join(Data::GetWString(action, "desc"), L": ", problem, L"\n"));
+			continue;
+		}
 		auto script = Data::GetWString(action, "uninstall");
 		if (!script) continue;
 
@@ -424,6 +509,7 @@ static UInt32 InstallPayload(HANDLE pipe, Install & install, WString & problem)
 		Data::SetWString(saved, "name", Data::GetWString(action, "name"));
 		Data::SetWString(saved, "uninstall", script);
 		Data::SetBool(saved, "elevated", Data::GetBool(action, "elevated"));
+		Data::SetBool(saved, "required", Data::GetBool(action, "required", true));
 		Data::SetWStringArray(saved, "environment", environment);
 		if (auto error = save_receipt()) return error;
 	}
@@ -439,13 +525,14 @@ void InstallWorker(WString::View channel, const Reference<Data::PropertySet> & p
 	Data::PropertySet choices;
 	if (!ReceivePacket(pipe, choices))
 	{
+		LoadDetected(install, choices);
 		LoadChoices(install, choices);
 		// A retry resumes the same selection and file cursor without another UAC prompt.
 		do
 		{
 			WString problem;
 			auto error = InstallPayload(pipe, install, problem);
-			if (SendResult(pipe, error, problem) || !CanRetryInstall(error)) break;
+			if (SendResult(pipe, error, problem, {}, &install) || !CanRetryInstall(error)) break;
 		} while (!ReceivePacket(pipe, choices));
 	}
 	CloseHandle(pipe);
@@ -454,9 +541,13 @@ void InstallWorker(WString::View channel, const Reference<Data::PropertySet> & p
 UInt32 InstallFiles(Install & install, Function<void(Float32)> progress, WString & problem)
 {
 	Data::PropertySet choices;
-	if (!install.worker_pipe) SaveChoices(install, choices);
+	if (!install.worker_pipe)
+	{
+		SaveChoices(install, choices);
+		SaveDetected(install, choices);
+	}
 	WString caption;
-	auto error = RunElevated(install.worker_pipe, choices, progress, problem, caption);
+	auto error = RunElevated(install.worker_pipe, choices, progress, problem, caption, &install);
 	if (!error) progress(1);
 	if (install.worker_pipe && !CanRetryInstall(error))
 	{
@@ -464,6 +555,70 @@ UInt32 InstallFiles(Install & install, Function<void(Float32)> progress, WString
 		install.worker_pipe = nullptr;
 	}
 	return error;
+}
+
+bool DetectLocation(const Install & install, const Data::PropertySet & location, WString & path)
+{
+	return RunUserScript(install, Data::GetWString(location, "detect"), path) == 0;
+}
+
+WString CheckLocation(const Install & install, const Data::PropertySet & location)
+{
+	WString message;
+	return RunUserScript(install, Data::GetWString(location, "check"), message) ? WString() : message;
+}
+
+// Setup.exe --silent [--components "A,B"] [--actions "C,D"] [--log file]
+// Without --components the defaults are installed. Exit codes: 0 done, 3010 done and restart, 1 failed.
+Int32 InstallSilently(const Data::PropertySet & args, const Reference<Data::PropertySet> & package)
+{
+	Install install;
+	install.package = package;
+	DetectLocations(install);
+	Data::PropertySet choices;
+	WString log;
+	auto select = [&](Key32 arg, Key32 list, Key32 section, CString::View flag) -> bool
+	{
+		if (!args.QueryProperty<Data::CStringProperty>(arg)) return true;
+		auto target = Data::AcquirePropertySet(choices, section);
+		auto entries = Data::GetPropertySetArray(package, list);
+		for (auto & entry : entries) Data::SetBool(target, Data::GetKey32(entry, "id"), false);
+		for (auto name : Split(Data::GetCString(args, arg), ','))
+		{
+			if (!Trim(name) || Trim(name) == "none") continue;
+			bool known = false;
+			for (auto & entry : entries) known |= Data::GetKey32(entry, "id") == Key32(Trim(name));
+			if (!known)
+			{
+				log.Append(Join(L"Unknown name in ", ToWString(flag), L": ", ToWString(name), L"\n"));
+				return false;
+			}
+			Data::SetBool(target, Key32(Trim(name)), true);
+		}
+		return true;
+	};
+	UInt32 error = kInvalidData;
+	if (select("components", "components", "components", "--components") && select("actions", "custom", "custom", "--actions"))
+	{
+		LoadChoices(install, choices);
+		for (auto & location : Data::GetPropertySetArray(package, "locations"))
+		{
+			auto name = Data::GetWString(location, "name");
+			log.Append(Join(name, L" = ", Data::GetBool(location, "missing") ? WString(L"(not found)") : ResolveLocation(install, name), L"\n"));
+		}
+		for (auto & entry : Data::GetPropertySetArray(package, "components"))
+		{
+			if (IsAvailable(install, Data::GetKey32(entry, "id")) && Search(install.selected, Data::GetKey32(entry, "id"))) log.Append(Join(L"+ ", Data::GetWString(entry, "name"), L"\n"));
+		}
+		log.Append(CheckLocations(install));
+		WString problem;
+		error = InstallFiles(install, [](Float32) {}, problem);
+		log.Append(install.notes);
+		if (error) log.Append(Join(L"\nInstallation failed.\n", problem, L"\n", Installer::ErrorMessage(error)));
+		else log.Append(install.restart ? L"\nInstalled. Restart required." : L"\nInstalled.");
+	}
+	if (auto path = GetUTF8String(args, "log")) File::Save(File::CorrectStrokes(path), Data::EncodeUTF8(log));
+	return error ? 1 : install.restart ? Int32(kRestartRequired) : 0;
 }
 
 UInt32 UninstallWithElevation(WString::View channel, const Function<UInt32(void *, WString &, WString &)> & uninstall, WString & problem, WString & caption)

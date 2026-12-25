@@ -12,6 +12,7 @@
 #pragma comment(lib, "Ole32.lib")
 #pragma comment(lib, "Shell32.lib")
 #pragma comment(lib, "Rstrtmgr.lib")
+#pragma comment(lib, "Version.lib")
 
 REFLEX_BEGIN_INTERNAL(Installer)
 
@@ -115,7 +116,92 @@ Reflex::WString Installer::Platform::GetSystemLocation(WString::View id)
 	return {};
 }
 
-Reflex::UInt32 Installer::Platform::RunPowerShell(const WString & path, ArrayView<WString> environment, WString & problem)
+Reflex::UInt64 Installer::Platform::GetFileVersion(const WString & path)
+{
+	auto filename = Replace(path, L'/', L'\\');
+	DWORD ignored = 0;
+	auto size = GetFileVersionInfoSizeW(filename.GetData(), &ignored);
+	if (!size) return 0;
+	Data::Archive bytes;
+	bytes.SetSize(size);
+	VS_FIXEDFILEINFO * info = nullptr;
+	UINT length = 0;
+	if (!GetFileVersionInfoW(filename.GetData(), 0, size, bytes.GetData()) || !VerQueryValueW(bytes.GetData(), L"\\", reinterpret_cast<void **>(&info), &length) || length < sizeof(*info)) return 0;
+	return (UInt64(info->dwFileVersionMS) << 32) | info->dwFileVersionLS;
+}
+
+bool Installer::Platform::IsInUse(const WString & path)
+{
+	return File::Exists(path) && !File::IsDirectory(path) && HasFileUsers(path);
+}
+
+// Deletes a file or a folder tree. Links are removed, never followed.
+Reflex::UInt32 Installer::Platform::RemoveTree(const WString & path)
+{
+	auto name = Replace(path, L'/', L'\\');
+	auto attributes = GetFileAttributesW(name.GetData());
+	if (attributes == INVALID_FILE_ATTRIBUTES)
+	{
+		auto error = GetLastError();
+		return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? ERROR_SUCCESS : error;
+	}
+	if (attributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(name.GetData(), attributes & ~FILE_ATTRIBUTE_READONLY);
+	if (!(attributes & FILE_ATTRIBUTE_DIRECTORY))
+	{
+		if (DeleteFileW(name.GetData())) return ERROR_SUCCESS;
+		auto error = GetLastError();
+		return error == ERROR_ACCESS_DENIED && HasFileUsers(path) ? ERROR_SHARING_VIOLATION : error;
+	}
+	if (!(attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+	{
+		WIN32_FIND_DATAW entry;
+		auto find = FindFirstFileW(Join(name, L"\\*").GetData(), &entry);
+		if (find != INVALID_HANDLE_VALUE)
+		{
+			UInt32 error = 0;
+			do
+			{
+				WString::View child(entry.cFileName, UInt(lstrlenW(entry.cFileName)));
+				if (child != L"." && child != L"..") error = RemoveTree(Join(path, L"/", child));
+			} while (!error && FindNextFileW(find, &entry));
+			FindClose(find);
+			if (error) return error;
+		}
+	}
+	return RemoveDirectoryW(name.GetData()) ? ERROR_SUCCESS : GetLastError();
+}
+
+void Installer::Platform::RemoveEmptyFolder(const WString & path)
+{
+	RemoveDirectoryW(Replace(path, L'/', L'\\').GetData());
+}
+
+// Takes over from an Inno Setup installer: drops its Installed Apps entry and its uninstaller, without running it.
+void Installer::Platform::RemoveInnoRegistration(const WString & app_id)
+{
+	auto subkey = Join(Windows::kUninstallRoot, app_id, L"_is1");
+	for (auto view : { KEY_WOW64_64KEY, KEY_WOW64_32KEY })
+	{
+		HKEY key = nullptr;
+		if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.GetData(), 0, KEY_QUERY_VALUE | view, &key)) continue;
+		wchar_t value[1024];
+		DWORD bytes = sizeof(value);
+		auto error = RegGetValueW(key, nullptr, L"UninstallString", RRF_RT_REG_SZ, nullptr, value, &bytes);
+		RegCloseKey(key);
+		if (!error)
+		{
+			auto uninstaller = File::CorrectStrokes(Replace(WString::View(value, UInt(lstrlenW(value))), L"\"", L""));
+			auto [folder, name] = File::SplitFilename(uninstaller);
+			if (System::IsAbsolutePath(uninstaller) && Left(name, 5) == L"unins")
+			{
+				for (auto extension : { L"exe", L"dat", L"msg" }) RemoveTree(File::SetExtension(uninstaller, extension));
+			}
+		}
+		RegDeleteKeyExW(HKEY_LOCAL_MACHINE, subkey.GetData(), view, 0);
+	}
+}
+
+Reflex::UInt32 Installer::Platform::RunPowerShell(const WString & path, ArrayView<WString> environment, WString & problem, WString * output)
 {
 	wchar_t system[MAX_PATH];
 	auto length = GetSystemDirectoryW(system, MAX_PATH);
@@ -145,9 +231,32 @@ Reflex::UInt32 Installer::Platform::RunPowerShell(const WString & path, ArrayVie
 	startup.cb = sizeof(startup);
 	PROCESS_INFORMATION child{};
 	constexpr DWORD flags = CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
-	if (!CreateProcessW(exe.GetData(), command.GetData(), nullptr, nullptr, FALSE, flags, block.GetData(), system, &startup, &child))
+	HANDLE read = nullptr, write = nullptr;
+	if (output)
 	{
-		auto error = GetLastError();
+		SECURITY_ATTRIBUTES inherit = { sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE };
+		if (!CreatePipe(&read, &write, &inherit, 0)) return GetLastError();
+		SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
+		startup.dwFlags = STARTF_USESTDHANDLES;
+		startup.hStdOutput = write;
+	}
+	auto started = CreateProcessW(exe.GetData(), command.GetData(), nullptr, nullptr, output != nullptr, flags, block.GetData(), system, &startup, &child);
+	auto start_error = started ? ERROR_SUCCESS : GetLastError();
+	if (write) CloseHandle(write);
+	if (output && started)
+	{
+		Data::Archive bytes;
+		UInt8 chunk[4096];
+		DWORD received = 0;
+		while (ReadFile(read, chunk, sizeof(chunk), &received, nullptr) && received) bytes.Append(Data::Archive::View{ chunk, received });
+		auto text = Replace(Data::DecodeUTF8(bytes), L"\r\n", L"\n");
+		if (text && text.GetFirst() == 0xfeff) text.Remove(0);
+		*output = Trim(ToView(text));
+	}
+	if (read) CloseHandle(read);
+	if (!started)
+	{
+		auto error = start_error;
 		problem.Append(L" (CreateProcessW, Windows PowerShell)");
 		return error;
 	}
@@ -158,6 +267,7 @@ Reflex::UInt32 Installer::Platform::RunPowerShell(const WString & path, ArrayVie
 	CloseHandle(child.hProcess);
 	if (error) return error;
 	if (!status) return 0;
+	if (status == kRestartRequired) return kRestartRequired;
 	problem.Append(Join(L" (PowerShell exit code ", ToWString(UInt32(status)), L")"));
 	return kScriptFailed;
 }

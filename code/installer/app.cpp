@@ -17,18 +17,6 @@ Async::Worker::Result PreviewInstall(bool retry, Async::Worker::Context & contex
 }
 #endif
 
-bool UsesLocation(WString::View path, WString::View token, ArrayView<ConstReference<Data::PropertySet>> locations, UInt depth = 0)
-{
-	if (Search(path, token)) return true;
-	if (depth == locations.size) return false;
-	for (auto & location : locations)
-	{
-		auto reference = Join(L"$(", Data::GetWString(location, "name"), L")");
-		if (Search(path, reference) && UsesLocation(Data::GetWString(location, "path"), token, locations, depth + 1)) return true;
-	}
-	return false;
-}
-
 class AppImpl final : public App
 {
 public:
@@ -47,6 +35,10 @@ public:
 
 	void EnumerateActions(const ActionFn & fn) const override;
 	bool ToggleAction(Key32 id) override;
+
+	WString GetWarnings() const override { return m_preview ? WString() : CheckLocations(m_install); }
+	WString GetNotes() const override { return m_install.notes; }
+	bool NeedsRestart() const override { return m_install.restart; }
 
 	bool CanInstall() const override;
 	void Install() override;
@@ -85,6 +77,7 @@ AppImpl::AppImpl(const Reference<Data::PropertySet> & package, bool preview)
 {
 	m_install.package = package;
 	m_valid = Data::GetPropertySetArray(package, "files").size && (m_preview || Platform::HasPackageResources());
+	if (m_valid && !m_preview) DetectLocations(m_install);
 	if (m_valid) LoadChoices(m_install, m_preview ? Data::PropertySet::null : *Bootstrap::global->prefs);
 	m_clock = Async::CreatePeriodicClock(0.1f, [this]() { PollInstall(); });
 }
@@ -107,7 +100,9 @@ void AppImpl::EnumerateComponents(const ComponentFn & fn) const
 	for (auto & entry : Data::GetPropertySetArray(m_install.package, "components"))
 	{
 		auto id = Data::GetKey32(entry, "id");
-		fn(id, Data::GetWString(entry, "desc"), Data::GetBool(entry, "optional"), IsComponentEnabled(id));
+		bool available = IsAvailable(m_install, id);
+		auto desc = Data::GetWString(entry, "desc");
+		fn(id, available ? WString(desc) : Join(desc, L" (not found)"), available && Data::GetBool(entry, "optional"), IsComponentEnabled(id));
 	}
 }
 

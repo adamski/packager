@@ -9,6 +9,98 @@ bool Installer::IsSelected(const Install & install, const Data::PropertySet & en
 	return IsUnset(component) || Search(install.selected, component);
 }
 
+bool Installer::UsesLocation(WString::View path, WString::View token, ArrayView<ConstReference<Data::PropertySet>> locations, UInt depth)
+{
+	if (Search(path, token)) return true;
+	if (depth == locations.size) return false;
+	for (auto & location : locations)
+	{
+		auto reference = Join(L"$(", Data::GetWString(location, "name"), L")");
+		if (Search(path, reference) && UsesLocation(Data::GetWString(location, "path"), token, locations, depth + 1)) return true;
+	}
+	return false;
+}
+
+bool Installer::IsAvailable(const Install & install, Key32 component)
+{
+	auto locations = Data::GetPropertySetArray(install.package, "locations");
+	for (auto & location : locations)
+	{
+		if (!Data::GetBool(location, "missing")) continue;
+		auto token = Join(L"$(", Data::GetWString(location, "name"), L")");
+		for (auto & file : Data::GetPropertySetArray(install.package, "files"))
+		{
+			if (Data::GetKey32(file, "component") == component && UsesLocation(Data::GetWString(file, "destination"), token, locations)) return false;
+		}
+	}
+	return true;
+}
+
+void Installer::DetectLocations(Install & install)
+{
+	for (auto & location : Data::AcquirePropertySetArray(install.package, "locations")->value)
+	{
+		if (!Data::GetWString(location, "detect")) continue;
+		WString path;
+		if (!Platform::DetectLocation(install, location, path))
+		{
+			Data::SetBool(location, "missing", true);
+			continue;
+		}
+		if (!path) continue;		// keep the configured path
+		path = File::CorrectStrokes(path);
+		if (!System::IsAbsolutePath(path) || Search(path, L"$(")) Data::SetBool(location, "missing", true);
+		else
+		{
+			Data::SetWString(location, "path", File::RemoveTrailingStroke(ToView(path)));
+		}
+	}
+}
+
+Reflex::WString Installer::CheckLocations(const Install & install)
+{
+	WString output;
+	auto locations = Data::GetPropertySetArray(install.package, "locations");
+	for (auto & location : locations)
+	{
+		if (!Data::GetWString(location, "check")) continue;
+		auto token = Join(L"$(", Data::GetWString(location, "name"), L")");
+		for (auto & file : Data::GetPropertySetArray(install.package, "files"))
+		{
+			if (!IsSelected(install, file) || !UsesLocation(Data::GetWString(file, "destination"), token, locations)) continue;
+			if (auto message = Platform::CheckLocation(install, location))
+			{
+				if (output) output.Append(L"\n\n");
+				output.Append(message);
+			}
+			break;
+		}
+	}
+	return output;
+}
+
+// The elevated worker can run as another account, so it uses what was found in the user's session.
+void Installer::SaveDetected(const Install & install, Data::PropertySet & choices)
+{
+	auto detected = Data::AcquirePropertySet(choices, "detected");
+	for (auto & location : Data::GetPropertySetArray(install.package, "locations"))
+	{
+		if (!Data::GetWString(location, "detect")) continue;
+		Data::SetWString(detected, Data::GetKey32(location, "id"), Data::GetBool(location, "missing") ? WString::View() : Data::GetWString(location, "path"));
+	}
+}
+
+void Installer::LoadDetected(Install & install, const Data::PropertySet & choices)
+{
+	auto detected = Data::GetPropertySet(choices, "detected");
+	for (auto & location : Data::AcquirePropertySetArray(install.package, "locations")->value)
+	{
+		if (!Data::GetWString(location, "detect")) continue;
+		if (auto path = Data::GetWString(detected, Data::GetKey32(location, "id"))) Data::SetWString(location, "path", WString(path));
+		else Data::SetBool(location, "missing", true);
+	}
+}
+
 bool Installer::ActionApplies(const Install & install, const Data::PropertySet & action)
 {
 	auto components = Data::GetKey32Array(action, "components");
@@ -63,7 +155,8 @@ void Installer::LoadChoices(Install & install, const Data::PropertySet & prefs)
 	for (auto & entry : Data::GetPropertySetArray(install.package, "components"))
 	{
 		auto id = Data::GetKey32(entry, "id");
-		if (!Data::GetBool(entry, "optional") || Data::GetBool(components, id, true)) install.selected.Push(id);
+		bool wanted = !Data::GetBool(entry, "optional") || Data::GetBool(components, id, Data::GetBool(entry, "default", true));
+		if (wanted && IsAvailable(install, id)) install.selected.Push(id);
 	}
 	auto custom = Data::GetPropertySet(prefs, "custom");
 	for (auto & action : Data::GetPropertySetArray(install.package, "custom"))

@@ -20,13 +20,18 @@ UInt32 UninstallFiles(void * pipe, WString & problem, WString & caption)
 	for (UInt i = actions.size; i; --i)
 	{
 		auto & action = actions[i - 1];
-		if (auto error = Platform::RunScript(pipe, folder, action, "uninstall", Data::GetWStringArray(action, "environment"), problem)) return error;
+		if (auto error = Platform::RunScript(pipe, folder, action, "uninstall", Data::GetWStringArray(action, "environment"), problem);
+			error && error != Platform::kRestartRequired && Data::GetBool(action, "required", true)) return error;
 	}
 	for (const auto & path : Data::GetWStringArray(receipt, "files"))
 	{
 		problem = path;
 		if (auto error = Platform::RemoveFile(path)) return error;
 	}
+	// Deepest first. A folder that still has something in it stays.
+	Array<WString> folders = Data::GetWStringArray(receipt, "folders");
+	Sort(folders, [](const WString & a, const WString & b) { return a.GetSize() > b.GetSize(); });
+	for (const auto & path : folders) Platform::RemoveEmptyFolder(path);
 
 	if (auto error = Platform::UnregisterUninstall(exe, folder, id, problem)) return error;
 	problem = receipt_path;

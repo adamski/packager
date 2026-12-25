@@ -236,6 +236,13 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		auto content = NoRetain(scroller->GetContent());
 		dlg.UpdateButton(kOptions, kButtonNext, app.CanInstall() ? kProgress : kDisabled);
 
+		if (auto warnings = app.GetWarnings())
+		{
+			auto notice = GLX::AddInline(content, New<GLX::Object>());
+			notice->SetProperty(GLX::kvalue, GLX::Text::Create(warnings, true));
+			SetStyleID(notice, "Notice");
+		}
+
 		app.EnumerateActions([&app, content](Key32 id, WString::View desc, bool checked)
 		{
 			auto button = GLX::AddInline(content, CreateButton(desc, id, "CheckBox"));
@@ -297,9 +304,13 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		return CreatePage(L"Installation Stopped", L"Setup could not finish installing the selected components.", error);
 	});
 
-	dialog->RegisterPage(kComplete, kDisabled, REFLEX_DEBUG ? kWelcome : kExit, { .next = L"Finish" }, [name](GLX::FlowDialog &)
+	dialog->RegisterPage(kComplete, kDisabled, REFLEX_DEBUG ? kWelcome : kExit, { .next = L"Finish" }, [&app, name](GLX::FlowDialog &)
 	{
-		return CreatePage(L"Setup Complete", Join(name, L" is now ready to use"));
+		auto headline = app.NeedsRestart() ? Join(L"Restart your computer to finish setting up ", name) : Join(name, L" is now ready to use");
+		auto notes = New<GLX::Object>();
+		notes->SetProperty(GLX::kvalue, GLX::Text::Create(app.GetNotes(), true));
+		SetStyleID(notes, "Notice");
+		return CreatePage(L"Setup Complete", headline, notes);
 	});
 
 	dialog->ShowPage(kWelcome);

@@ -76,6 +76,7 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 		for (auto & file : files)
 		{
 			auto component = Data::GetKey32(file, "component");
+			Require(!Data::GetBool(file, "newer_only"), "newer_only is only implemented for Windows");
 			auto source = expand_build_path(Required(file, "src"));
 			File::RemoveTrailingStroke(source);
 			auto name = File::SplitFilename(source).b;

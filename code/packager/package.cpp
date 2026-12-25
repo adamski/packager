@@ -111,6 +111,7 @@ void Installer::Packaging::MakeManifest(Data::PropertySet & manifest, const Data
 		auto target = Data::AddPropertySet(manifest_components);
 		SetIdentity(target, component, keymap, ids);
 		Data::SetBool(target, "optional", Data::GetBool(component, "optional"));
+		Data::SetBool(target, "default", Data::GetBool(component, "default", true));
 	}
 	auto validate_filter = [](const Data::PropertySet & entry, Address expected)
 	{
@@ -184,6 +185,45 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 		File::WriteLine(out, output);
 		return;
 	}
+	const bool windows = platform_name == "windows";
+	auto embed_script = [&](Data::PropertySet & target, Key32 key, CString::View source)
+	{
+		auto script = Data::DecodeUTF8(ReadFileBytes(expand_build_path(source)));
+		if (script && script.GetFirst() == 0xfeff) script.Remove(0);
+		Require(bool(script) && !Search(script, L'\0'), Join("Invalid script ", source));
+		if (!windows) script = Replace(script, L"\r\n", L"\n");
+		Data::SetWString(target, key, script);
+	};
+
+	auto cfg_locations = Data::GetPropertySetArray(platform, "locations");
+	auto manifest_locations = Data::AcquirePropertySetArray(manifest, "locations");
+	for (UInt i = 0; i < cfg_locations.size; ++i)
+	{
+		for (auto key : { CString::View("detect"), CString::View("check") })
+		{
+			auto source = Data::GetCString(cfg_locations[i], Key32(key));
+			if (!source) continue;
+			Require(windows, "Location scripts are only implemented for Windows");
+			embed_script(*manifest_locations->value[i], Key32(key), source);
+		}
+	}
+
+	// Exact paths only, at least two folders deep, so a mistake cannot name a shared folder such as Program Files.
+	Array<WString> remove;
+	for (auto & entry : Data::GetCStringArray(platform, "remove"))
+	{
+		Require(windows, "remove is only implemented for Windows");
+		auto target = ConfigPath(entry);
+		auto expanded = ExpandPath(target, manifest);
+		Require(System::IsAbsolutePath(expanded) && !Search(target, L'*') && !Search(target, L'?') && expanded.GetLast() != L'/', Join("remove needs exact paths: ", entry));
+		auto parts = Split(expanded, L'/');
+		Require(parts.GetSize() >= 4, Join("Refusing to remove a top-level folder: ", entry));
+		for (auto part : parts) Require(IsPathComponent(part), Join("Invalid path in remove: ", entry));
+		remove.Push(target);
+	}
+	Data::SetWStringArray(manifest, "remove", remove);
+	Data::SetBool(manifest, "remove_previous", Data::GetBool(platform, "remove_previous"));
+
 	auto custom = Data::GetPropertySetArray(platform, "custom");
 	if (custom)
 	{
@@ -198,19 +238,13 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 			Data::SetBool(target, "automatic", Data::GetBool(action, "automatic"));
 			Data::SetBool(target, "default", Data::GetBool(action, "default"));
 			Data::SetBool(target, "elevated", Data::GetBool(action, "elevated", platform_name == "windows"));
-			auto embed = [&](Key32 key, CString::View source)
-			{
-				auto script = Data::DecodeUTF8(ReadFileBytes(expand_build_path(source)));
-				if (script && script.GetFirst() == 0xfeff) script.Remove(0);
-				Require(bool(script) && !Search(script, L'\0'), Join("Invalid script ", source));
-				if (platform_name == "macos") script = Replace(script, L"\r\n", L"\n");
-				Data::SetWString(target, key, script);
-			};
-			embed("install", Required(action, "install"));
+			Data::SetBool(target, "required", Data::GetBool(action, "required", true));
+			Require(windows || Data::GetBool(action, "required", true), "Optional actions are only implemented for Windows");
+			embed_script(target, "install", Required(action, "install"));
 			if (auto source = Data::GetCString(action, "uninstall"))
 			{
 				Require(platform_name == "windows", "Uninstall scripts require the Windows uninstaller");
-				embed("uninstall", source);
+				embed_script(target, "uninstall", source);
 			}
 		}
 	}
