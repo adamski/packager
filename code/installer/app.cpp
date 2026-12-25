@@ -23,6 +23,7 @@ public:
 	AppImpl(const Reference<Data::PropertySet> & package, bool preview);
 
 	bool IsValid() const override { return m_valid; }
+	bool IsUninstaller() const override { return Data::GetBool(m_install.package, "uninstaller"); }
 	Pair<WString> GetProduct() const override;
 	WString GetLegalText() const override;
 
@@ -76,6 +77,12 @@ AppImpl::AppImpl(const Reference<Data::PropertySet> & package, bool preview)
 	, m_preview(preview)
 {
 	m_install.package = package;
+	if (IsUninstaller())
+	{
+		m_valid = true;
+		m_clock = Async::CreatePeriodicClock(0.1f, [this]() { PollInstall(); });
+		return;
+	}
 	m_valid = Data::GetPropertySetArray(package, "files").size && (m_preview || Platform::HasPackageResources());
 	if (m_valid && !m_preview) DetectLocations(m_install);
 	if (m_valid) LoadChoices(m_install, m_preview ? Data::PropertySet::null : *Bootstrap::global->prefs);
@@ -184,7 +191,7 @@ bool AppImpl::CanInstall() const
 
 void AppImpl::Install()
 {
-	REFLEX_ASSERT(!IsBusy() && CanInstall());
+	REFLEX_ASSERT(!IsBusy() && (IsUninstaller() || CanInstall()));
 	const bool retry = m_error != 0;
 	m_progress = 0;
 	m_error = 0;
@@ -210,6 +217,10 @@ void AppImpl::Install()
 		[[maybe_unused]] auto fuck_xcode = retry;
 #endif
 		const auto start = System::GetElapsedTime();
+#if defined(REFLEX_OS_LINUX)
+		if (IsUninstaller()) error = Platform::UninstallFiles(m_install, problem);
+		else
+#endif
 		error = Platform::InstallFiles(m_install, [&context](Float32 progress) { context.SetProgress(progress); }, problem);
 		const auto remaining_ms = (2.0 - (System::GetElapsedTime() - start)) * 1000.0;
 		if (!error && remaining_ms > 0.0) System::SuspendThread(UInt(remaining_ms) + 1);
@@ -230,7 +241,7 @@ void AppImpl::PollInstall()
 		m_error = result->value.a;
 		m_problem = std::move(result->value.b);
 		m_worker.Clear();
-		if (ok && !m_preview)
+		if (ok && !m_preview && !IsUninstaller())
 		{
 			SaveChoices(m_install, Bootstrap::global->prefs);
 			Bootstrap::global->CommitPreferences();

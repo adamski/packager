@@ -1,6 +1,6 @@
 # Packager
 
-Packager builds themed Windows and macOS installers from a single `installer.cfg`. The project includes the `packager` CLI and installer templates. On Windows, the installer and uninstaller template EXEs are embedded in the CLI. On macOS, the CLI uses a separate installer app template.
+Packager builds themed Windows, macOS and Linux installers from a single `installer.cfg`. The project includes the `packager` CLI and installer templates. On Windows, the installer and uninstaller template EXEs are embedded in the CLI. On macOS, the CLI uses a separate installer app template.
 
 ## Package with Reflex
 
@@ -113,6 +113,30 @@ Add a `custom` array inside each platform section. See [example/installer.cfg](e
 
 Scripts receive `INSTALL_PRODUCT`, `INSTALL_VENDOR`, `INSTALL_VERSION` and `INSTALL_APP_ID`. Each configured location supplies `INSTALL_LOCATION_<id>` with its resolved path, including user edits. Each component supplies `INSTALL_COMPONENT_<id>` with `1` or `0`. Use identifiers that work as shell variable names. The example reads `$env:INSTALL_LOCATION_ExampleLocation` in PowerShell and `$INSTALL_LOCATION_ExampleLocation` in sh.
 
+### Cleanup, shared files and checks
+
+These work on Windows and Linux. The packager reports an error if a macOS section uses one that macOS does not have yet.
+
+- `remove: ["$(CLAP)/Old Name.clap"];` in a platform section deletes exact paths before copying. Paths can use locations. Wildcards and top-level folders are refused.
+- `remove_previous: true;` deletes everything the last version installed, so a component left unticked goes away. On Windows, setup looks for files in use before it deletes anything. On Linux it unpacks the new version first.
+- `keep: true;` on a file leaves it in place on uninstall. Use it for files shared with other products.
+- `newer_only: true;` on a file (Windows) skips it when the installed copy has a higher version.
+- `detect` on a location is a script that prints its default folder. Printing nothing keeps `path`. Exit code 1 means the folder does not exist on this machine, and components that need it are shown as not found.
+- `check` on a location is a script that prints a warning about the chosen folder. The text appears on **Ready to Install**.
+- `required: false;` on a custom action lets setup finish when the action fails, and shows its output on the last page. On Windows, exit code 3010 asks for a restart.
+- `default: false;` on an optional component leaves it unticked the first time.
+- `replaces_inno: "AppId";` (Windows) removes the entry and uninstaller of an Inno Setup installer with that AppId.
+
+`detect` and `check` run as the person installing, before any request for administrator rights.
+
+### Install without the wizard
+
+```text
+Setup.exe --silent [--components "A,B"] [--actions "C,D"|none] [--log C:/path/log.txt]
+```
+
+Without `--components`, setup installs the defaults. The exit code is 0 when installed, 3010 when a restart is needed and 1 on failure. On Linux the uninstaller also accepts `--silent`. Not tested on macOS.
+
 ### Theme
 
 Set `theme_path` to a directory containing `styles.glx` at its root. The packager embeds the directory and preserves its subfolders. Reference assets with the `:res:Installer/` prefix, such as `:res:Installer/logo.svg`. The [example stylesheet](example/theme/styles.glx) shows the wizard's style IDs, including `header`, `body`, `footer`, and the page aliases.
@@ -147,4 +171,16 @@ Each payload source keeps its basename. The packaged app stores the manifest, th
 
 Setup stages files on the destination volume before publishing them. Ordinary folders merge by default, keeping existing files that are absent from the payload. Set `replace: true` to replace a whole folder. App and plug-in bundles and other folders with filename extensions require `replace: true`. A failed replacement restores the previous item when possible. Retry reapplies the selected items. Setup asks for administrator approval for system-wide destinations. Custom folders outside those locations need to be writable by the current user. macOS cleanup is manual.
 
-On both platforms, successful installs save component choices, editable locations and visible custom checkbox selections in the vendor's `Installer` preferences. Products from the same vendor share choices by ID. Actions hidden by component filters leave previous choices intact.
+### Linux
+
+`packager build` writes one executable and a `.tar.gz` holding it. Distribute the archive: a browser download loses its execute permission, and a file manager then does nothing when it is opened.
+
+Everything installs for the current user without a password. `$(Home)`, `$(AppData)` (`~/.local/share`), `$(ProgramFiles)` (`~/.local/lib`) and `$(Bin)` (`~/.local/bin`) are built in. Files are renamed into place, so a running host keeps the copy it loaded. Setup leaves an uninstaller, whose path custom actions receive in `INSTALL_UNINSTALLER`.
+
+The packager records which system libraries the payload links. Setup looks for them and offers to install the missing ones with apt, dnf, zypper or pacman, which asks for the password. Add package names for libraries outside the Reflex SDK's own in [requirements.cpp](code/common/linux/requirements.cpp).
+
+The first part of the file is a static [launcher](code/launcher/linux/launcher.c). It explains in a dialog when the wizard cannot start because the system is too old or lacks a library. The wizard links the small XCB helper libraries statically for the same reason.
+
+Building needs a C and C++ compiler, the SDK's Linux packages, `libc6-dev` static libraries and `binutils`. Build on the oldest distribution you support, because the result needs that glibc or newer. The prebuilt SDK v0.12.1 libraries crash on start-up when linked on Ubuntu 24.04. Build them from the SDK source on the same machine.
+
+On every platform, successful installs save component choices, editable locations and visible custom checkbox selections in the vendor's `Installer` preferences. Products from the same vendor share choices by ID. Actions hidden by component filters leave previous choices intact.

@@ -58,9 +58,7 @@ REFLEX_END_INTERNAL
 
 Reflex::Unretained <Reflex::Object> Reflex::System::App::OnStart(const ArrayView<CString::View> & cmdline, Configuration & config)
 {
-#if REFLEX_DEBUG || defined(REFLEX_OS_WINDOWS)
 	auto args = Bootstrap::ParseCmdlineArgs(cmdline, true);
-#endif
 #if REFLEX_DEBUG
 	if (Data::GetBool(args, "terminate-on-assert"))
 	{
@@ -101,9 +99,19 @@ Reflex::Unretained <Reflex::Object> Reflex::System::App::OnStart(const ArrayView
 		}
 #endif
 
-#if defined(REFLEX_OS_WINDOWS)
-		if (Data::GetBool(args, "silent")) System::Detail::Terminate(Installer::Platform::InstallSilently(args, package));
+		if (Data::GetBool(args, "silent"))
+		{
+#if defined(REFLEX_OS_LINUX)
+			if (Data::GetBool(package, "uninstaller"))
+			{
+				Installer::Install install;
+				install.package = package;
+				WString problem;
+				System::Detail::Terminate(Installer::Platform::UninstallFiles(install, problem) ? 1 : 0);
+			}
 #endif
+			System::Detail::Terminate(Installer::InstallSilently(args, package));
+		}
 
 		auto vendor_utf8 = Data::EncodeUTF8(Data::GetWString(package, "vendor"));
 		CString vendor = Data::Unpack<CString::View>(vendor_utf8);

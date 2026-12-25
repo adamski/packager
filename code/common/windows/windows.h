@@ -14,9 +14,7 @@ namespace Installer::Platform
 	bool ReadReceipt(const WString & filename, Data::PropertySet & receipt);
 
 	UInt64 GetFileVersion(const WString & path);
-	constexpr UInt32 kRestartRequired = 3010;		// ERROR_SUCCESS_REBOOT_REQUIRED, returned by scripts
 	UInt32 RunPowerShell(const WString & path, ArrayView<WString> environment, WString & problem, WString * output = nullptr);
-	Int32 InstallSilently(const Data::PropertySet & args, const Reference<Data::PropertySet> & package);
 	bool IsInUse(const WString & path);
 	UInt32 RemoveTree(const WString & path);
 	void RemoveEmptyFolder(const WString & path);

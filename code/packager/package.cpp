@@ -179,13 +179,14 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 	if (auto output_folder = Data::GetCString(args, "output-folder")) folder = Path(cwd, output_folder);
 	else if (!folder) folder = expand_build_path(cfg_folder ? cfg_folder : CString::View("output/"));
 	Require(IsPathComponent(filename) && !Search(filename, L':'), "output_filename must be a filename without a directory");
-	auto output = Join(File::CorrectTrailingStroke(folder), File::SetExtension(filename, platform_name == "windows" ? L"exe" : L"app"));
+	auto output = Join(File::CorrectTrailingStroke(folder), platform_name == "linux" ? filename : File::SetExtension(filename, platform_name == "windows" ? L"exe" : L"app"));
 	if (output_path_only)
 	{
 		File::WriteLine(out, output);
 		return;
 	}
 	const bool windows = platform_name == "windows";
+	const bool macos = platform_name == "macos";
 	auto embed_script = [&](Data::PropertySet & target, Key32 key, CString::View source)
 	{
 		auto script = Data::DecodeUTF8(ReadFileBytes(expand_build_path(source)));
@@ -203,7 +204,7 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 		{
 			auto source = Data::GetCString(cfg_locations[i], Key32(key));
 			if (!source) continue;
-			Require(windows, "Location scripts are only implemented for Windows");
+			Require(!macos, "Location scripts are not implemented for macOS");
 			embed_script(*manifest_locations->value[i], Key32(key), source);
 		}
 	}
@@ -212,12 +213,12 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 	Array<WString> remove;
 	for (auto & entry : Data::GetCStringArray(platform, "remove"))
 	{
-		Require(windows, "remove is only implemented for Windows");
+		Require(!macos, "remove is not implemented for macOS");
 		auto target = ConfigPath(entry);
 		auto expanded = ExpandPath(target, manifest);
 		Require(System::IsAbsolutePath(expanded) && !Search(target, L'*') && !Search(target, L'?') && expanded.GetLast() != L'/', Join("remove needs exact paths: ", entry));
-		auto parts = Split(expanded, L'/');
-		Require(parts.GetSize() >= 4, Join("Refusing to remove a top-level folder: ", entry));
+		auto parts = Split(Mid(ToView(expanded), windows ? 0 : 1), L'/');
+		Require(parts.GetSize() >= (windows ? 4u : 3u), Join("Refusing to remove a top-level folder: ", entry));
 		for (auto part : parts) Require(IsPathComponent(part), Join("Invalid path in remove: ", entry));
 		remove.Push(target);
 	}
@@ -239,11 +240,12 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 			Data::SetBool(target, "default", Data::GetBool(action, "default"));
 			Data::SetBool(target, "elevated", Data::GetBool(action, "elevated", platform_name == "windows"));
 			Data::SetBool(target, "required", Data::GetBool(action, "required", true));
-			Require(windows || Data::GetBool(action, "required", true), "Optional actions are only implemented for Windows");
+			Require(!macos || Data::GetBool(action, "required", true), "Optional actions are not implemented for macOS");
+			Require(platform_name != "linux" || !Data::GetBool(action, "elevated"), "Linux installers run without administrator rights");
 			embed_script(target, "install", Required(action, "install"));
 			if (auto source = Data::GetCString(action, "uninstall"))
 			{
-				Require(platform_name == "windows", "Uninstall scripts require the Windows uninstaller");
+				Require(!macos, "macOS has no uninstaller to run this script");
 				embed_script(target, "uninstall", source);
 			}
 		}

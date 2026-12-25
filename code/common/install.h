@@ -16,6 +16,7 @@ namespace Installer
 		UInt next_file = 0;
 		Array<WString> installed;
 		Array<WString> folders;			// folders this product created, removed on uninstall when empty
+		WString system_warning;			// what this system lacks to run the product
 		WString notes;					// problems that did not stop the installation
 		bool restart = false;
 		bool cleaned = false;
@@ -41,14 +42,21 @@ namespace Installer
 	void LoadChoices(Install & install, const Data::PropertySet & prefs);
 	void SaveChoices(const Install & install, Data::PropertySet & prefs);
 	WString ErrorMessage(UInt32 error);
+	Int32 InstallSilently(const Data::PropertySet & args, const Reference<Data::PropertySet> & package);
 
 	namespace Platform
 	{
+		constexpr UInt32 kRestartRequired = 3010;		// what a Windows script returns: ERROR_SUCCESS_REBOOT_REQUIRED
 		bool CanRetryInstall(UInt32 error);
 		// Runs a location's detect script as the current user. False means the location does not exist on this machine.
 		bool DetectLocation(const Install & install, const Data::PropertySet & location, WString & path);
 		WString CheckLocation(const Install & install, const Data::PropertySet & location);
 		UInt32 InstallFiles(Install & install, Function<void(Float32)> progress, WString & problem);
 		WString ErrorMessage(UInt32 error);
+#if defined(REFLEX_OS_LINUX)
+		// The wizard is also the uninstaller here. Windows has its own program and macOS has none.
+		UInt32 UninstallFiles(Install & install, WString & problem);
+		void PrepareInstall(Install & install);
+#endif
 	}
 }

@@ -121,7 +121,14 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		return dialog;
 	}
 
-	dialog->RegisterPage(kWelcome, kExit, kLegal, { .prev = L"Cancel" }, [name](GLX::FlowDialog &)
+	if (app.IsUninstaller())
+	{
+		dialog->RegisterPage(kWelcome, kExit, kProgress, { .prev = L"Cancel", .next = L"Uninstall" }, [name](GLX::FlowDialog &)
+		{
+			return CreatePage(Join(L"Uninstall ", name), L"This removes the program from your computer. Your documents and settings are kept");
+		});
+	}
+	else dialog->RegisterPage(kWelcome, kExit, kLegal, { .prev = L"Cancel" }, [name](GLX::FlowDialog &)
 	{
 		return CreatePage(Join(L"Welcome to ", name, L" Setup"), Join(L"This wizard will install ", name, L" on your computer"));
 	});
@@ -283,6 +290,7 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		});
 		app.Install();
 
+		if (app.IsUninstaller()) return CreatePage(Join(L"Removing ", name), L"Please wait...", progress);
 		return CreatePage(Join(L"Installing ", name), Join(L"Please wait while ", name, L" installs..."), progress);
 	});
 
@@ -301,12 +309,14 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		if (auto path = app.GetProblemPath(); path && Platform::kWizardPresentation.show_failure_path) message.Append(Join(L"\n", path));
 		auto error = New<GLX::Label>(message);
 		SetStyleID(error, "ErrorText");
+		if (app.IsUninstaller()) return CreatePage(L"Uninstall Stopped", L"Some files could not be removed.", error);
 		return CreatePage(L"Installation Stopped", L"Setup could not finish installing the selected components.", error);
 	});
 
 	dialog->RegisterPage(kComplete, kDisabled, REFLEX_DEBUG ? kWelcome : kExit, { .next = L"Finish" }, [&app, name](GLX::FlowDialog &)
 	{
-		auto headline = app.NeedsRestart() ? Join(L"Restart your computer to finish setting up ", name) : Join(name, L" is now ready to use");
+		if (app.IsUninstaller()) return CreatePage(L"Uninstall Complete", Join(name, L" was removed"));
+		auto headline = app.NeedsRestart() ? Join(L"Restart your computer to finish setting up ", name) : Join(name, app.GetNotes() ? WString::View(L" is installed, with something left to do") : WString::View(L" is now ready to use"));
 		auto notes = New<GLX::Object>();
 		notes->SetProperty(GLX::kvalue, GLX::Text::Create(app.GetNotes(), true));
 		SetStyleID(notes, "Notice");

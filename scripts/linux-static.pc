@@ -1,0 +1,4 @@
+Name: linux-static
+Description: Makes the linker look in the folder scripts/linux-prebuild.sh fills with static archives first
+Version: 1
+Libs: -L${pcfiledir}/../output/linux/static

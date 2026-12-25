@@ -15,6 +15,7 @@ namespace Installer
 		using LocationFn = Function<void(Key32 id, WString::View name, WString::View path)>;
 
 		virtual bool IsValid() const = 0;
+		virtual bool IsUninstaller() const = 0;
 		virtual Pair<WString> GetProduct() const = 0;
 		virtual WString GetLegalText() const = 0;
 

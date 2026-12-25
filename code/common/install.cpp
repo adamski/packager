@@ -38,6 +38,9 @@ bool Installer::IsAvailable(const Install & install, Key32 component)
 
 void Installer::DetectLocations(Install & install)
 {
+#if defined(REFLEX_OS_LINUX)
+	Platform::PrepareInstall(install);
+#endif
 	for (auto & location : Data::AcquirePropertySetArray(install.package, "locations")->value)
 	{
 		if (!Data::GetWString(location, "detect")) continue;
@@ -59,7 +62,7 @@ void Installer::DetectLocations(Install & install)
 
 Reflex::WString Installer::CheckLocations(const Install & install)
 {
-	WString output;
+	WString output = install.system_warning;
 	auto locations = Data::GetPropertySetArray(install.package, "locations");
 	for (auto & location : locations)
 	{

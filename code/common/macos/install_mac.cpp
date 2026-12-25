@@ -193,6 +193,17 @@ Reflex::UInt32 Installer::Platform::InstallFiles(Install & install, Function<voi
 	return 0;
 }
 
+// The packager refuses detect and check scripts for macOS until these run them.
+bool Installer::Platform::DetectLocation(const Install &, const Data::PropertySet &, WString &)
+{
+	return true;
+}
+
+Reflex::WString Installer::Platform::CheckLocation(const Install &, const Data::PropertySet &)
+{
+	return {};
+}
+
 Reflex::WString Installer::Platform::ErrorMessage(UInt32)
 {
 	return L"macOS could not complete the file installation.";
