@@ -2,6 +2,8 @@
 #include "../common/install.h"
 #if defined(REFLEX_OS_WINDOWS)
 #include "../common/windows/windows.h"
+#elif defined(REFLEX_OS_MACOS)
+#include "../common/macos/macos.h"
 #endif
 
 #if REFLEX_DEBUG
@@ -58,6 +60,12 @@ REFLEX_END_INTERNAL
 
 Reflex::Unretained <Reflex::Object> Reflex::System::App::OnStart(const ArrayView<CString::View> & cmdline, Configuration & config)
 {
+#if defined(REFLEX_OS_MACOS)
+	if (cmdline && ToWString(cmdline.GetFirst()) == Installer::Platform::kAuthorize)
+	{
+		System::Detail::Terminate(Installer::Platform::Authorize(Mid(cmdline, 1)));
+	}
+#endif
 	auto args = Bootstrap::ParseCmdlineArgs(cmdline, true);
 #if REFLEX_DEBUG
 	if (Data::GetBool(args, "terminate-on-assert"))

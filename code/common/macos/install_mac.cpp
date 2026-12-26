@@ -16,22 +16,6 @@ constexpr UInt32 kMacInstallFailed = 1;
 constexpr UInt32 kNeedsRoot = 2;
 constexpr Int32 kReceiptVersion = 1;
 
-// One prompt covers the whole command. The wizard stays in the user session.
-constexpr WString::View kAuthorize = LR"SETUP(
-on run argv
-	set commandLine to "/bin/sh"
-	repeat with i from 2 to (count argv)
-		set commandLine to commandLine & " " & quoted form of (item i of argv)
-	end repeat
-	try
-		return do shell script commandLine with prompt (item 1 of argv) with administrator privileges without altering line endings
-	on error messageText number errorNumber
-		if errorNumber is -128 then error "Administrator approval was cancelled."
-		error messageText number errorNumber
-	end try
-end run
-)SETUP";
-
 // Arguments: root|user, a new private folder, then operations. Each phase walks the whole list, so everything is
 // unpacked and every destination checked before anything is removed.
 //   before|script <name> <required> <count> <NAME=value>... <script>
@@ -130,6 +114,8 @@ stage_file() {
         /usr/bin/ditto -x -k --noqtn --noacl "$1" "$stage/payload"
     fi
     [ -e "$stage/payload/$3" ] && [ ! -L "$stage/payload/$3" ]
+    # Archives keep the owner from the computer that made them.
+    [ "$role" = user ] || /usr/sbin/chown -hR root:wheel "$stage/payload"
     tick
 }
 publish_file() {
@@ -327,9 +313,10 @@ UInt32 RunPlan(const Data::PropertySet & package, bool system, bool silent, cons
 	}
 	else
 	{
-		Array<WString> authorized = { L"-e", kAuthorize, Join(Data::GetWString(package, "product"), L" Setup needs to change files that all users of this Mac share.") };
+		// A second copy of this app asks, so the prompt has its name. The wizard stays in the user session.
+		Array<WString> authorized = { Platform::kAuthorize, Join(Data::GetWString(package, "product"), L" Setup needs to change files that all users of this Mac share.") };
 		authorized.Append(args);
-		status = Platform::Run(L"/usr/bin/osascript", authorized, &output, &problem, poll);
+		status = Platform::Run(System::GetExecutablePath(), authorized, &output, &problem, poll);
 	}
 	if (status) return kMacInstallFailed;
 	problem.Clear();
