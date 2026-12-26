@@ -53,6 +53,7 @@ namespace Installer
 		virtual Float32 GetProgress() const = 0;
 		virtual bool InstallFailed() const = 0;
 		virtual bool CanRetry() const = 0;
+		virtual bool NeedsApproval() const = 0;
 		virtual WString::View GetProblemPath() const = 0;
 		virtual WString GetErrorMessage() const = 0;
 

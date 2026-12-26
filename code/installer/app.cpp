@@ -51,6 +51,7 @@ public:
 	Float32 GetProgress() const override { return m_progress; }
 	bool InstallFailed() const override { return m_error != 0; }
 	bool CanRetry() const override { return m_error && (m_preview || Platform::CanRetryInstall(m_error)); }
+	bool NeedsApproval() const override { return m_error == kNotApproved; }
 	WString::View GetProblemPath() const override { return m_problem; }
 	WString GetErrorMessage() const override
 	{

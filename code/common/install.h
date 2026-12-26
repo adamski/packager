@@ -6,6 +6,7 @@ namespace Installer
 {
 	constexpr UInt32 kInvalidData = 0xffffffff;
 	constexpr UInt32 kScriptFailed = 0xfffffffd;
+	constexpr UInt32 kNotApproved = 0xfffffffc;		// the request for administrator rights was refused, and nothing has changed
 
 	struct Install
 	{

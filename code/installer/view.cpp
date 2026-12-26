@@ -17,6 +17,7 @@ constexpr Key32 kCustomise = "Customise";
 constexpr Key32 kOptions = "Options";
 constexpr Key32 kProgress = "progress";
 constexpr Key32 kPaused = "paused";
+constexpr Key32 kApproval = "approval";
 constexpr auto kDisabled = GLX::FlowDialog::kDisabled;
 constexpr Key32 kFailed = "failed";
 constexpr Key32 kComplete = "complete";
@@ -372,7 +373,7 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 			if (!app.IsBusy())
 			{
 				auto next = kComplete;
-				if (app.InstallFailed()) next = app.CanRetry() ? kPaused : kFailed;
+				if (app.InstallFailed()) next = app.NeedsApproval() ? kApproval : app.CanRetry() ? kPaused : kFailed;
 				dlg.ShowPage(next);
 				return;
 			}
@@ -395,6 +396,12 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		SetStyleID(error, "ErrorPath");
 		const auto & presentation = Platform::kWizardPresentation;
 		return CreatePage(presentation.retry_title, presentation.retry_headline, error);
+	});
+
+	dialog->RegisterPage(kApproval, app.IsUninstaller() ? kWelcome : kOptions, kProgress, kPaused, { .next = L"Try Again" }, [&app](GLX::FlowDialog &)
+	{
+		const auto & presentation = Platform::kWizardPresentation;
+		return CreatePage(presentation.approval_title, Join(app.IsUninstaller() ? L"Nothing has been removed yet. " : L"Nothing has been installed yet. ", presentation.approval_headline));
 	});
 
 	dialog->RegisterPage(kFailed, kDisabled, kExit, { .next = L"Finish" }, [&app](GLX::FlowDialog &)

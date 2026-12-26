@@ -6,6 +6,7 @@ namespace Installer::Platform
 {
 	// Starts the app as Authorize, in installer/macos/authorize.mm.
 	constexpr WString::View kAuthorize = L"--authorize";
+	constexpr Int32 kAuthorizeCancelled = 2;
 	Int32 Authorize(ArrayView<CString::View> args);
 
 	WString ResourceFolder();

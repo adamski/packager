@@ -4,7 +4,9 @@ const Installer::Platform::WizardPresentation Installer::Platform::kWizardPresen
 {
 	L"Installation Paused",
 	L"Review the details below, then select Retry.",
-	true
+	true,
+	L"Your Mac password is needed",
+	L"Select Try Again, then enter your Mac login password."
 };
 
 bool Installer::Platform::HasPackageResources()

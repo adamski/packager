@@ -54,9 +54,8 @@ Reflex::Int32 Installer::Platform::Authorize(ArrayView<CString::View> args)
 			fflush(stdout);
 			return 0;
 		}
-		const bool cancelled = [error[NSAppleScriptErrorNumber] intValue] == userCanceledErr;
-		NSString * message = cancelled ? @"Administrator approval was cancelled." : error[NSAppleScriptErrorMessage];
-		if (message) fputs([message UTF8String], stderr);
+		if ([error[NSAppleScriptErrorNumber] intValue] == userCanceledErr) return kAuthorizeCancelled;
+		if (NSString * message = error[NSAppleScriptErrorMessage]) fputs([message UTF8String], stderr);
 		return 1;
 	}
 }

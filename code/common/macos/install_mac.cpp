@@ -317,6 +317,7 @@ UInt32 RunPlan(const Data::PropertySet & package, bool system, bool silent, cons
 		Array<WString> authorized = { Platform::kAuthorize, Join(Data::GetWString(package, "product"), L" Setup needs to change files that all users of this Mac share.") };
 		authorized.Append(args);
 		status = Platform::Run(System::GetExecutablePath(), authorized, &output, &problem, poll);
+		if (status == Platform::kAuthorizeCancelled) return kNotApproved;
 	}
 	if (status) return kMacInstallFailed;
 	problem.Clear();
@@ -345,8 +346,9 @@ Reflex::UInt32 Installer::Platform::InstallFiles(Install & install, Function<voi
 	const auto & package = install.package;
 	Plan plans[2];		// user, system
 	bool refresh_au = false;
+	const bool first_attempt = !install.cleaned;
 
-	if (!install.cleaned)
+	if (first_attempt)
 	{
 		for (bool system : { false, true })
 		{
@@ -488,7 +490,21 @@ Reflex::UInt32 Installer::Platform::InstallFiles(Install & install, Function<voi
 		auto & plan = plans[is_system];
 		if (!plan.operations) continue;
 		auto report = [&](UInt count) { progress(Float32(done + count) / total); };
-		if (auto error = RunPlan(package, is_system, install.silent, plan, report, install.notes, problem)) return error;
+		if (auto error = RunPlan(package, is_system, install.silent, plan, report, install.notes, problem))
+		{
+			if (error != kNotApproved) return error;
+			if (!first_attempt)
+			{
+				problem = L"Administrator approval was cancelled.";
+				return kMacInstallFailed;
+			}
+			// The system part runs first, so the disk is untouched and the choices can still change.
+			install.cleaned = false;
+			install.obsolete.Clear();
+			install.installed.Clear();
+			install.folders.Clear();
+			return error;
+		}
 		done += 2 * plan.count;
 	}
 	if (refresh_au) RunAsUser(L"/usr/bin/killall", { L"AudioComponentRegistrar" });
