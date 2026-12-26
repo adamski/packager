@@ -61,6 +61,21 @@ Data::Archive Installer::Packaging::PackTheme(const WString & folder)
 	return Data::EncodePropertySet(Data::kPropertySetFormat, theme);
 }
 
+static UInt64 MeasureSize(const WString & path)
+{
+	if (!File::IsDirectory(path))
+	{
+		auto file = Make<System::FileHandle>(path);
+		return file ? file->GetSize() : 0;
+	}
+	UInt64 total = 0;
+	auto root = File::CorrectTrailingStroke(path);
+	auto [folders, files] = File::List(root, true);
+	for (auto & item : files) total += MeasureSize(Join(root, item.key));
+	for (auto & item : folders) total += MeasureSize(Join(root, item.key));
+	return total;
+}
+
 static void SetIdentity(Data::PropertySet & target, const Data::PropertySet & entry, const Data::KeyMap & keymap, Array<Key32> & ids)
 {
 	auto id = Data::GetKey32(entry, "id");
@@ -86,7 +101,12 @@ void Installer::Packaging::MakeManifest(Data::PropertySet & manifest, const Data
 		if (key == "app_id") Data::SetCString(manifest, Key32(key), text);
 		else Data::SetWString(manifest, Key32(key), value);
 	}
-	if (auto welcome = GetUTF8String(cfg, "welcome")) Data::SetWString(manifest, "welcome", welcome);
+	for (auto key : { K32("welcome"), K32("components_text") })
+	{
+		auto text = GetUTF8String(platform, key);
+		if (!text) text = GetUTF8String(cfg, key);
+		if (text) Data::SetWString(manifest, key, Replace(text, L"\\n", L"\n"));
+	}
 	auto manifest_locations = Data::AcquirePropertySetArray(manifest, "locations");
 	auto keymap = Data::GetKeyMap(cfg);
 	Array<Key32> location_ids;
@@ -98,6 +118,7 @@ void Installer::Packaging::MakeManifest(Data::PropertySet & manifest, const Data
 		Require(name != L"Product" && name != L"Vendor" && !Platform::GetSystemLocation(name), Join("Reserved location ", ToCString(name)));
 		Data::SetWString(target, "path", ConfigPath(Required(location, "path")));
 		Data::SetBool(target, "editable", Data::GetBool(location, "editable"));
+		if (auto text = GetUTF8String(location, "if_missing")) Data::SetWString(target, "if_missing", text);
 	}
 	for (auto & location : Data::GetPropertySetArray(manifest, "locations"))
 	{
@@ -113,6 +134,10 @@ void Installer::Packaging::MakeManifest(Data::PropertySet & manifest, const Data
 		SetIdentity(target, component, keymap, ids);
 		Data::SetBool(target, "optional", Data::GetBool(component, "optional"));
 		Data::SetBool(target, "default", Data::GetBool(component, "default", true));
+		for (auto key : { K32("group"), K32("details") })
+		{
+			if (auto text = GetUTF8String(component, key)) Data::SetWString(target, key, text);
+		}
 	}
 	auto validate_filter = [](const Data::PropertySet & entry, Address expected)
 	{
@@ -168,6 +193,20 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 		Require(bool(expanded), Join("Invalid build path or variable: ", value));
 		return File::ResolveIncludePath(folder, expanded);
 	};
+	auto measure = [&](Data::PropertySet & target, Key32 component)
+	{
+		UInt64 total = 0;
+		for (auto & file : Data::GetPropertySetArray(platform, "files"))
+		{
+			if (Data::GetKey32(file, "component") == component) total += MeasureSize(expand_build_path(Required(file, "src")));
+		}
+		Data::SetUInt32(target, "size_kb", UInt32(total / 1024));
+	};
+	if (!output_path_only)
+	{
+		measure(manifest, {});
+		for (auto & component : Data::AcquirePropertySetArray(manifest, "components")->value) measure(component, Data::GetKey32(component, "id"));
+	}
 	auto cfg_folder = Data::GetCString(platform, "output_folder");
 	auto cfg_filename = Data::GetCString(platform, "output_filename");
 	auto filename = cfg_filename ? ExpandPath(ConfigPath(cfg_filename), manifest) : WString(Data::GetWString(manifest, "product"));

@@ -160,6 +160,29 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 	auto accepted = Make<ObjectOf<bool>>(false);
 	auto dialog = New<GLX::FlowDialog>(Join(name, L" Setup"));
 
+	for (auto & button : dialog->footer) GLX::EnableInline<false>(button);
+	auto status = GLX::AddInlineFlex(dialog->footer, New<GLX::Label>());
+	status->SendBottom();
+	GLX::SetOnStyle(dialog->footer, {}, [status = NoRetain(status)](const GLX::Style & style)
+	{
+		GLX::Detail::ApplySubStyle(status, style, "status");
+	});
+	AutoUpdate(app, status, [&app, dialog = NoRetain(dialog), status = NoRetain(status)]()
+	{
+		WString text;
+		if (!app.IsUninstaller())
+		{
+			if (dialog->GetCurrentPage() == kWelcome) text = Join(L"Version ", app.GetVersion());
+			if (dialog->GetCurrentPage() == kComponents && app.GetSizeMB()) text = Join(L"About ", ToWString(app.GetSizeMB()), L" MB");
+		}
+		GLX::SetText(status, text);
+	});
+	GLX::BindEvent(dialog, GLX::FlowDialog::kShowPage, [status = NoRetain(status)](GLX::Object &, GLX::Event &)
+	{
+		status->Update();
+		return false;
+	});
+
 	GLX::BindEvent(dialog, GLX::kRequestClose, [&app](GLX::Object &, GLX::Event &)
 	{
 		if (!app.IsBusy()) System::App::Quit();
@@ -194,7 +217,8 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 	}
 	else dialog->RegisterPage(kWelcome, kExit, kLegal, { .prev = L"Cancel" }, [&app, name, updater = Reference<Updater>(Updater::Create(app.GetVersion()))](GLX::FlowDialog &)
 	{
-		return CreatePage(Join(L"Welcome to ", name, L" Setup"), Join(L"This wizard will install version ", app.GetVersion(), L" on your computer"), CreateWelcome(app, updater));
+		auto headline = app.GetWelcome() ? WString() : Join(L"This wizard will install version ", app.GetVersion(), L" on your computer");
+		return CreatePage(Join(L"Welcome to ", name), headline, CreateWelcome(app, updater));
 	});
 
 	dialog->RegisterPage(kLegal, kWelcome, kDisabled, {}, [&app, accepted](GLX::FlowDialog & dlg)
@@ -229,7 +253,7 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 	{
 		auto scroller = CreateScrollArea("OptionsList");
 
-		auto page = CreatePage(L"Select Components", L"Select the components you want to install", scroller);
+		auto page = CreatePage(L"What would you like to install?", app.GetComponentsText(), scroller);
 
 		auto content = NoRetain(scroller->GetContent());
 
@@ -245,13 +269,19 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		};
 		update_navigation();
 
-		app.EnumerateComponents([&app, content, update_navigation](Key32 id, WString::View name, bool optional, bool enable)
+		WString::View group;
+		app.EnumerateComponents([&app, &group, content, update_navigation](const App::Component & component)
 		{
-			auto button = GLX::AddInline(content, CreateButton(name, id, "CheckBox"));
+			if (component.group != group) SetStyleID(GLX::AddInline(content, New<GLX::Label>(component.group)), "GroupTitle");
+			else if (group) SetStyleID(GLX::AddInline(content, New<GLX::Object>()), "Separator");
+			group = component.group;
 
-			GLX::Activate(button, optional);
+			auto button = GLX::AddInline(content, CreateButton(component.name, component.id, component.details ? K32("DetailedCheckBox") : K32("CheckBox")));
+			GLX::SetText(button, component.details, "details");
 
-			GLX::BindClick(button, [&app, id, update_navigation]()
+			GLX::Activate(button, component.optional);
+
+			GLX::BindClick(button, [&app, id = component.id, update_navigation]()
 			{
 				app.ToggleComponent(id);
 				update_navigation();
@@ -388,6 +418,7 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 	});
 
 	dialog->ShowPage(kWelcome);
+	status->Update();
 
 	Data::SetBool(dialog, GLX::kresizable, true);
 

@@ -11,19 +11,30 @@ namespace Installer
 	public:
 		static Unretained<App> Create(const Reference<Data::PropertySet> & package, bool preview);
 
-		using ComponentFn = Function<void(Key32 id, WString::View name, bool optional, bool enabled)>;
+		struct Component
+		{
+			Key32 id;
+			WString name;
+			WString::View group;
+			WString::View details;
+			bool optional;
+		};
+
+		using ComponentFn = Function<void(const Component & component)>;
 		using LocationFn = Function<void(Key32 id, WString::View name, WString::View path)>;
 
 		virtual bool IsValid() const = 0;
 		virtual bool IsUninstaller() const = 0;
 		virtual WString::View GetVersion() const = 0;
 		virtual WString::View GetWelcome() const = 0;
+		virtual WString::View GetComponentsText() const = 0;
 		virtual Pair<WString> GetProduct() const = 0;
 		virtual WString GetLegalText() const = 0;
 
 		virtual void EnumerateComponents(const ComponentFn & fn) const = 0;
 		virtual bool IsComponentEnabled(Key32 id) const = 0;
 		virtual void ToggleComponent(Key32 id) = 0;
+		virtual UInt32 GetSizeMB() const = 0;
 
 		virtual void EnumerateLocations(const LocationFn & fn) const = 0;
 		virtual void SetLocation(Key32 id, WString::View path) = 0;

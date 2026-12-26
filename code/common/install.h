@@ -32,6 +32,8 @@ namespace Installer
 	bool IsSelected(const Install & install, const Data::PropertySet & entry);
 	bool UsesLocation(WString::View path, WString::View token, ArrayView<ConstReference<Data::PropertySet>> locations, UInt depth = 0);
 	bool IsAvailable(const Install & install, Key32 component);
+	// The if_missing text of a location this file needs and this machine lacks.
+	WString::View LeftOut(const Install & install, const Data::PropertySet & file);
 	bool ActionApplies(const Install & install, const Data::PropertySet & action);
 	bool ShouldRunAction(const Install & install, const Data::PropertySet & action);
 	Array<WString> ScriptEnvironment(const Install & install);

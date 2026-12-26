@@ -6,7 +6,7 @@ using namespace Reflex;
 bool Installer::IsSelected(const Install & install, const Data::PropertySet & entry)
 {
 	auto component = Data::GetKey32(entry, "component");
-	return IsUnset(component) || Search(install.selected, component);
+	return (IsUnset(component) || Search(install.selected, component)) && !LeftOut(install, entry);
 }
 
 bool Installer::UsesLocation(WString::View path, WString::View token, ArrayView<ConstReference<Data::PropertySet>> locations, UInt depth)
@@ -21,12 +21,24 @@ bool Installer::UsesLocation(WString::View path, WString::View token, ArrayView<
 	return false;
 }
 
+WString::View Installer::LeftOut(const Install & install, const Data::PropertySet & file)
+{
+	auto locations = Data::GetPropertySetArray(install.package, "locations");
+	for (auto & location : locations)
+	{
+		auto message = Data::GetWString(location, "if_missing");
+		if (!message || !Data::GetBool(location, "missing")) continue;
+		if (UsesLocation(Data::GetWString(file, "destination"), Join(L"$(", Data::GetWString(location, "name"), L")"), locations)) return message;
+	}
+	return {};
+}
+
 bool Installer::IsAvailable(const Install & install, Key32 component)
 {
 	auto locations = Data::GetPropertySetArray(install.package, "locations");
 	for (auto & location : locations)
 	{
-		if (!Data::GetBool(location, "missing")) continue;
+		if (!Data::GetBool(location, "missing") || Data::GetWString(location, "if_missing")) continue;
 		auto token = Join(L"$(", Data::GetWString(location, "name"), L")");
 		for (auto & file : Data::GetPropertySetArray(install.package, "files"))
 		{

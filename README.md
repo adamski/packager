@@ -98,6 +98,8 @@ The macOS example release script takes a Developer ID Application identity and a
 - Set `output_folder` and `output_filename` in each platform section as needed. The defaults are `output/` beside `installer.cfg` and the product name. Packager always sets the filename extension to `.exe` or `.app` for the current platform. A legacy `output` field supplies both values when the two new fields are omitted.
 - Declare `locations`, `components`, and `files` in each platform section you build. Set `editable: true` on a location to show it on the wizard's **Customise** page. The optional `desc` supplies its label, which defaults to the location ID.
 - Use `$(Product)`, `$(Vendor)`, and configured location IDs in paths. Both platforms provide `$(ProgramFiles)` and `$(AppData)`. On Windows, `$(AppData)` resolves to machine-wide ProgramData. On macOS, the built-ins resolve to `/Applications` and `/Library/Application Support`, and `$(AudioPlugIns)` resolves to `/Library/Audio/Plug-Ins`.
+- Give a component `details` to explain it below its name, and `group` to list it under a title. Components with the same group must follow each other.
+- `welcome` replaces the text of the first page and `components_text` the line above the component list. Both can be set for all platforms or inside one. Write `\n` for a line break.
 - Each file entry has `src` and a destination directory `dest`. A file's `component` matches a component ID. Files without a component are always installed. Set `optional: true` on a component to make it selectable. Its optional `desc` supplies the checkbox label, which defaults to the component ID.
 
 ### Custom actions
@@ -120,6 +122,7 @@ Scripts receive `INSTALL_PRODUCT`, `INSTALL_VENDOR`, `INSTALL_VERSION` and `INST
 - `keep: true;` on a file leaves it in place on uninstall. Use it for files shared with other products.
 - `newer_only: true;` on a file (Windows and macOS) skips it when the installed copy has a higher version. macOS compares `CFBundleVersion`.
 - `detect` on a location is a script that prints its default folder. Printing nothing keeps `path`. Exit code 1 means the folder does not exist on this machine, and components that need it are shown as not found.
+- `if_missing: "The plug-in only.";` on a location with `detect` keeps those components available. Setup leaves out the files that go there and shows this text in place of the component's `details`.
 - `check` on a location is a script that prints a warning about the chosen folder. The text appears on **Ready to Install**.
 - `required: false;` on a custom action lets setup finish when the action fails, and shows its output on the last page. On Windows, exit code 3010 asks for a restart.
 - `default: false;` on an optional component leaves it unticked the first time.
@@ -147,7 +150,7 @@ The offer uses the `Notes` style of the `Welcome` page, with a `Notice` for the 
 
 ### Theme
 
-Set `theme_path` to a directory containing `styles.glx` at its root. The packager embeds the directory and preserves its subfolders. Reference assets with the `:res:Installer/` prefix, such as `:res:Installer/logo.svg`. The [example stylesheet](example/theme/styles.glx) shows the wizard's style IDs, including `header`, `body`, `footer`, and the page aliases.
+Set `theme_path` to a directory containing `styles.glx` at its root. The packager embeds the directory and preserves its subfolders. Reference assets with the `:res:Installer/` prefix, such as `:res:Installer/logo.svg`. The [example stylesheet](example/theme/styles.glx) shows the wizard's style IDs, including `header`, `body`, `footer`, and the page aliases. The component list uses `GroupTitle`, `Separator` and `DetailedCheckBox`, and `footer` has a `status` text for the version and the installed size.
 
 To edit from disk in the Reflex IDE, build the Debug `installer_template` and pass these arguments from the installer project directory.
 

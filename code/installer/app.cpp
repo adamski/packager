@@ -25,6 +25,7 @@ public:
 	bool IsValid() const override { return m_valid; }
 	WString::View GetVersion() const override { return Data::GetWString(m_install.package, "version"); }
 	WString::View GetWelcome() const override { return Data::GetWString(m_install.package, "welcome"); }
+	WString::View GetComponentsText() const override { return Data::GetWString(m_install.package, "components_text", L"Select the components you want to install"); }
 	bool IsUninstaller() const override { return Data::GetBool(m_install.package, "uninstaller"); }
 	Pair<WString> GetProduct() const override;
 	WString GetLegalText() const override;
@@ -32,6 +33,7 @@ public:
 	void EnumerateComponents(const ComponentFn & fn) const override;
 	bool IsComponentEnabled(Key32 id) const override;
 	void ToggleComponent(Key32 id) override;
+	UInt32 GetSizeMB() const override;
 
 	void EnumerateLocations(const LocationFn & fn) const override;
 	void SetLocation(Key32 id, WString::View path) override;
@@ -111,8 +113,24 @@ void AppImpl::EnumerateComponents(const ComponentFn & fn) const
 		auto id = Data::GetKey32(entry, "id");
 		bool available = IsAvailable(m_install, id);
 		auto desc = Data::GetWString(entry, "desc");
-		fn(id, available ? WString(desc) : Join(desc, L" (not found)"), available && Data::GetBool(entry, "optional"), IsComponentEnabled(id));
+		auto details = Data::GetWString(entry, "details");
+		for (auto & file : Data::GetPropertySetArray(m_install.package, "files"))
+		{
+			if (Data::GetKey32(file, "component") != id) continue;
+			if (auto message = LeftOut(m_install, file)) details = message;
+		}
+		fn({ id, available ? WString(desc) : Join(desc, L" (not found)"), Data::GetWString(entry, "group"), details, available && Data::GetBool(entry, "optional") });
 	}
+}
+
+UInt32 AppImpl::GetSizeMB() const
+{
+	auto total = Data::GetUInt32(m_install.package, "size_kb");
+	for (auto & entry : Data::GetPropertySetArray(m_install.package, "components"))
+	{
+		if (IsComponentEnabled(Data::GetKey32(entry, "id"))) total += Data::GetUInt32(entry, "size_kb");
+	}
+	return (total + 1023) / 1024;
 }
 
 bool AppImpl::IsComponentEnabled(Key32 id) const

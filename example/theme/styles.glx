@@ -134,6 +134,46 @@ body:
 					fg: Line(position: top; colour: 48);
 				};
 
+				GroupTitle:
+				{
+					size: 0,36;
+					bg: Text(font: Mono12; colour: 137,210,194; justify: left; indent: 4,0);
+				};
+
+				Separator:
+				{
+					size: 0,1;
+					bg: Fill(colour: 48);
+				};
+
+				DetailedCheckBox:
+				{
+					bg:
+					Align(position: top_left; size: 16; indent: 4,11; content: Border(colour: 170; _corner: 2)),
+					Inline
+					(
+						axis: y;
+						indent: 32,9,8,9;
+						content:
+						Text(font: Mono14; colour: 235; justify: top_left; line_height: 1.4),
+						Text(value: &details; font: Mono12; colour: 160; justify: top_left; line_height: 1.4; overflow: wrap; autofit: y)
+					);
+
+					@State selected:
+					{
+						bg:
+						Align(position: top_left; size: 16; indent: 4,11; content: Fill(colour: 38,113,103; _corner: 2),Image(source: CheckMark; fit: contain; colour: 255)),
+						Inline
+						(
+							axis: y;
+							indent: 32,9,8,9;
+							content:
+							Text(font: Mono14; colour: 255; justify: top_left; line_height: 1.4),
+							Text(value: &details; font: Mono12; colour: 160; justify: top_left; line_height: 1.4; overflow: wrap; autofit: y)
+						);
+					};
+				};
+
 				LocationRow:
 				{
 					size: 40;
@@ -196,6 +236,11 @@ footer:
 	size: 72;
 	padding: 24, 14;
 
+	status:
+	{
+		bg: Text(font: Mono12; colour: 160; justify: left);
+	};
+
 	prev:
 	{
 		size: 102, 36;
@@ -223,6 +268,7 @@ footer:
 	next:
 	{
 		size: 102, 36;
+		margin: 8,0,0,0;
 
 		transition: 0.25;
 
