@@ -108,7 +108,7 @@ Unretained<GLX::Object> CreateWelcome(App & app, const Reference<Updater> & upda
 	struct Offer : public Object
 	{
 		Reference<GLX::Object> text;
-		Reference<GLX::Button> button;
+		Reference<GLX::Object> button;
 		Updater::Status shown;
 	};
 	auto offer = Make<Offer>();
