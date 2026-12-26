@@ -166,6 +166,8 @@ The Debug template uses simulated installer data and previews the Retry page. Pa
 
 The packager embeds the installer and uninstaller templates, then writes the payload, theme, license, and optional icon into the final EXE as PE resources. Payload blocks use Windows LZMS compression. Sign the final EXE after packaging if distributing a signed installer.
 
+`Uninstall.exe` goes inside the setup EXE, so sign it first. Building the packager leaves `uninstaller_template.exe` beside `packager.exe`. Sign a copy of it and pass that to `packager build` with `--uninstaller <file>`. Without the option, the uninstaller is unsigned and Windows shows its publisher as unknown.
+
 A trailing slash on `src` includes a tree. Use `exclude_types` for bare file extensions and `exclude` for paths relative to the source tree. Use `solid_group` to group files for compression. Migrate `start_menu: true` to the example's separate Start Menu and desktop actions and adapt their target paths to your application.
 
 The wizard starts with the caller's privileges. When installation begins it requests administrator approval for a second instance of the same EXE. This worker reads its own embedded package, installs files, registers the uninstaller and runs elevated actions. A local named pipe carries choices, progress, script requests and results. The original process runs user actions in sequence and saves preferences on success.

@@ -126,7 +126,7 @@ REFLEX_END_INTERNAL
 
 const CString::View Installer::Platform::kPackagePlatform = "windows";
 
-void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::PropertySet & cfg, const Data::PropertySet & platform, const Data::PropertySet &,
+void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::PropertySet & cfg, const Data::PropertySet & platform, const Data::PropertySet & args,
 	const Function<WString(CString::View)> & expand_build_path, const WString & output, System::FileHandle & out)
 {
 	auto files = Data::GetPropertySetArray(platform, "files");
@@ -239,7 +239,11 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 			if (solid.GetSize()) FlushSolid(add_resource, resource, solid);
 			add_resource(kLicense, ReadFileBytes(license));
 			add_resource(kTheme, theme);
-			auto uninstaller = Platform::CompressSolid(File::Extract(Packager::uninstaller_template));
+			// A signed copy of uninstaller_template.exe. It cannot be signed later, inside the setup EXE.
+			auto uninstaller_arg = Data::GetCString(args, "uninstaller");
+			auto uninstaller = Platform::CompressSolid(uninstaller_arg
+				? ReadFileBytes(Path(System::GetCurrentDirectory(), uninstaller_arg))
+				: File::Extract(Packager::uninstaller_template));
 			Require(uninstaller.GetSize() != 0, "Cannot compress the uninstaller");
 			add_resource(kUninstaller, uninstaller);
 			add_resource(kPackageManifest, Data::EncodePropertySet(Data::kPropertySetFormat, manifest));
