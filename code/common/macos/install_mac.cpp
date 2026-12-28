@@ -113,6 +113,8 @@ while [ "$#" -gt 0 ]; do
     /usr/bin/ditto -x -k --noqtn --noacl "$archive" "$stage/payload"
     source="$stage/payload/$name"
     [ -e "$source" ] && [ ! -L "$source" ]
+    # Archives keep the owner from the computer that made them.
+    [ "$privileged" = no ] || /usr/sbin/chown -hR root:wheel "$stage/payload"
     if [ "$mode" = merge ] && [ -d "./$name" ] && [ ! -L "./$name" ]; then
         (cd -P "./$name"; [ "$(/bin/pwd -P)" = "$physical/$name" ]; merge "$source" "$physical/$name")
     else
