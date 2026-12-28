@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <spawn.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -56,42 +57,35 @@ int Installer::Linux::Run(const std::vector<std::string> & args, ArrayView<WStri
 	argv.push_back(nullptr);
 	envp.push_back(nullptr);
 
-	int fds[2] = { -1, -1 };
-	if (output && pipe2(fds, O_CLOEXEC)) return -1;
+	// A file, not a pipe: an application that a script starts can keep a pipe open until it closes.
+	const int log = output ? memfd_create("output", MFD_CLOEXEC) : -1;
+	if (output && log < 0) return -1;
 	posix_spawn_file_actions_t actions;
 	posix_spawn_file_actions_init(&actions);
 	if (output)
 	{
-		posix_spawn_file_actions_adddup2(&actions, fds[1], 1);
-		if (errors) posix_spawn_file_actions_adddup2(&actions, fds[1], 2);
+		posix_spawn_file_actions_adddup2(&actions, log, 1);
+		if (errors) posix_spawn_file_actions_adddup2(&actions, log, 2);
 	}
 	pid_t pid;
 	const auto error = posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), envp.data());
 	posix_spawn_file_actions_destroy(&actions);
-	if (output) close(fds[1]);
-	if (error)
-	{
-		if (output) close(fds[0]);
-		return -1;
-	}
+	int status = 0;
+	if (!error) while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
 	if (output)
 	{
 		char chunk[4096];
-		for (ssize_t count; (count = read(fds[0], chunk, sizeof(chunk))) > 0 || (count < 0 && errno == EINTR);)
-		{
-			if (count > 0) output->append(chunk, size_t(count));
-		}
-		close(fds[0]);
+		for (ssize_t count, at = 0; (count = pread(log, chunk, sizeof(chunk), at)) > 0; at += count) output->append(chunk, size_t(count));
+		close(log);
 	}
-	int status = 0;
-	while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+	if (error) return -1;
 	return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
 // Everything is per user, in the folders hosts and desktops search by default.
 Reflex::WString Installer::Platform::GetSystemLocation(WString::View id)
 {
-	auto home = System::GetPath(System::kPathUserHome);
+	auto home = Data::DecodeUTF8(System::GetEnvironmentVariable("HOME"));		// GetPath loses characters outside ASCII
 	File::Detail::RemoveTrailingStroke(home);
 	auto data = Data::DecodeUTF8(System::GetEnvironmentVariable("XDG_DATA_HOME"));
 	if (!System::IsAbsolutePath(data)) data = Join(home, L"/.local/share");

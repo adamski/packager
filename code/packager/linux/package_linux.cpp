@@ -106,7 +106,7 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 				std::vector<fs::path> found;
 				for (auto & entry : fs::recursive_directory_iterator(path)) if (!entry.is_directory()) found.push_back(entry.path());
 				std::sort(found.begin(), found.end());
-				for (auto & item : found) add(item, fs::relative(item, path));
+				for (auto & item : found) add(item, item.lexically_relative(path));
 			}
 			else add(path, path.filename());
 		}
@@ -117,7 +117,7 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 		const auto archive = staging / "payload.tar.xz";
 		setenv("XZ_OPT", "-9", 1);
 		std::string details;
-		Require(!Linux::Run({ "tar", "-chJf", archive.string(), "-C", tree.string(), "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "." }, {}, &details, true),
+		Require(!Linux::Run({ "tar", "-chJf", archive.string(), "-C", tree.string(), "--hard-dereference", "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "." }, {}, &details, true),
 			Join("tar failed: ", ToCString(FromUTF8(details))));
 
 		Data::PropertySet metadata;

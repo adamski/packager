@@ -47,13 +47,14 @@ UInt32 WriteFile(const fs::path & path, Data::Archive::View bytes, mode_t mode)
 {
 	auto staged = path;
 	staged += ".setup-" + std::to_string(getpid());
+	bool written;
 	{
 		std::ofstream out(staged, std::ios::binary | std::ios::trunc);
 		out.write(reinterpret_cast<const char *>(bytes.data), std::streamsize(bytes.size));
-		out.flush();
-		if (!out) return LastError();
+		out.close();
+		written = bool(out);
 	}
-	if (chmod(staged.c_str(), mode) || rename(staged.c_str(), path.c_str()))
+	if (!written || chmod(staged.c_str(), mode) || rename(staged.c_str(), path.c_str()))
 	{
 		auto error = LastError();
 		unlink(staged.c_str());
@@ -82,9 +83,10 @@ UInt32 Unpack(const fs::path & self, const Linux::Trailer & trailer, const fs::p
 		if (!in || !out) return LastError();
 	}
 	std::string details;
-	auto status = Linux::Run({ "tar", "-xJf", archive.string(), "-C", folder.string(), "--no-same-owner" }, {}, &details, true);
+	auto status = Linux::Run({ "tar", "-xJf", archive.string(), "-C", folder.string(), "--no-same-owner" }, { L"LC_ALL=C" }, &details, true);
 	fs::remove(archive);
 	if (!status) return 0;
+	if (details.find("No space left on device") != std::string::npos || details.find("Disk quota exceeded") != std::string::npos) return ENOSPC;
 	problem = Join(L"Unpacking needs tar and xz\n", FromUTF8(details));
 	return kInvalidData;
 }
@@ -105,7 +107,6 @@ UInt32 Publish(const fs::path & source, const fs::path & dest)
 		if (errno != EXDEV) return LastError();
 		if (!fs::copy_file(source, staged, fs::copy_options::overwrite_existing, error)) return UInt32(error.value());
 	}
-	if (fs::is_directory(fs::symlink_status(dest, error))) fs::remove_all(dest, error);
 	if (chmod(staged.c_str(), mode) || rename(staged.c_str(), dest.c_str()))
 	{
 		auto failure = LastError();
@@ -227,10 +228,12 @@ Reflex::UInt32 Installer::Platform::InstallFiles(Install & install, Function<voi
 	// Unpack before removing anything: a damaged download or a full disk then leaves the installed version alone.
 	StageFolder stage;
 	auto pattern = (state / "stage-XXXXXX").string();
-	problem = FromUTF8(pattern);
+	problem = FromUTF8(state.string());
 	if (!mkdtemp(pattern.data())) return LastError();
 	stage.path = pattern;
 	if (auto failure = Unpack(self, trailer, stage.path, problem)) return failure;
+	problem = FromUTF8(UninstallerPath(package).string());
+	if (auto failure = WriteUninstaller(self, trailer, package)) return failure;
 	progress(0.5f);
 
 	auto files = Data::GetPropertySetArray(package, "files");
@@ -262,20 +265,19 @@ Reflex::UInt32 Installer::Platform::InstallFiles(Install & install, Function<voi
 		install.cleaned = true;
 	}
 
+	UInt32 publish_error = 0;
 	for (UInt i = 0; i < files.size; ++i)
 	{
 		if (!targets[i]) continue;
 		problem = targets[i];
 		const fs::path dest = ToUTF8(targets[i]);
 		RecordFolders(install.folders, dest.parent_path());
-		if (auto failure = Publish(stage.path / std::to_string(Data::GetUInt32(files[i], "resource")), dest)) return failure;
+		publish_error = Publish(stage.path / std::to_string(Data::GetUInt32(files[i], "resource")), dest);
+		if (publish_error) break;
 		if (!Data::GetBool(files[i], "keep")) Record(install.installed, targets[i]);
 		progress(0.5f + 0.5f * Float32(i + 1) / Float32(files.size + 1));
 	}
 	RemoveEmptyFolders(install.folders);
-
-	problem = FromUTF8(UninstallerPath(package).string());
-	if (auto failure = WriteUninstaller(self, trailer, package)) return failure;
 
 	auto save_receipt = [&]()
 	{
@@ -286,6 +288,14 @@ Reflex::UInt32 Installer::Platform::InstallFiles(Install & install, Function<voi
 	Data::SetWString(receipt, "version", Data::GetWString(package, "version"));
 	Data::SetWStringArray(receipt, "files", install.installed);
 	Data::SetWStringArray(receipt, "folders", install.folders);
+	if (publish_error)
+	{
+		// Saved anyway, so that the uninstaller can remove what is already in place.
+		const auto failed = problem;
+		save_receipt();
+		problem = failed;
+		return publish_error;
+	}
 	if (auto failure = save_receipt()) return failure;
 
 	auto environment = ScriptEnvironment(install);
@@ -327,7 +337,7 @@ Reflex::UInt32 Installer::Platform::InstallFiles(Install & install, Function<voi
 
 Reflex::UInt32 Installer::Platform::UninstallFiles(Install & install, WString & problem)
 {
-	const auto state = StateFolder(install.package);
+	const auto state = Linux::PackagePath().parent_path();		// XDG_DATA_HOME can differ from when it was installed
 	const auto receipt_path = state / ToUTF8(Linux::kReceipt);
 	Data::PropertySet receipt;
 	problem = FromUTF8(receipt_path.string());

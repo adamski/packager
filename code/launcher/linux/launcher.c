@@ -113,19 +113,23 @@ static void Append(char * output, size_t size, const char * format, const char *
 	snprintf(output + used, size - used, format, text);
 }
 
-static void Explain(const char * wizard, const char * glibc, const char * errors)
+static int IsSystemTooOld(const char * glibc)
 {
-	char text[16384], message[2400] = "", present[32] = "", libraries[600] = "", packages[900] = "";
+	char text[64], present[32] = "", message[600] = "";
 	Read(text, sizeof(text), "getconf", "GNU_LIBC_VERSION", 0);
 	if (!strncmp(text, "glibc ", 6)) Word(present, sizeof(present), text + 6, " \n");
-	if (present[0] && strverscmp(glibc, present) > 0)
-	{
-		Append(message, sizeof(message), "This program needs a newer version of Linux.\n\nIt needs glibc %s or later", glibc);
-		Append(message, sizeof(message), ", and this system has %s. That is part of the system and cannot be updated separately. "
-			"Upgrade to a newer release of your distribution, then run setup again.", present);
-		Show(message);
-		return;
-	}
+	if (!present[0] || strverscmp(glibc, present) <= 0) return 0;
+	Append(message, sizeof(message), "This program needs a newer version of Linux.\n\nIt needs glibc %s or later", glibc);
+	Append(message, sizeof(message), ", and this system has %s. That is part of the system and cannot be updated separately. "
+		"Upgrade to a newer release of your distribution, then run setup again.", present);
+	Show(message);
+	return 1;
+}
+
+// The loader reports a missing library only on stderr.
+static void ExplainMissingLibraries(const char * wizard, const char * errors)
+{
+	char text[16384], message[2400] = "", libraries[600] = "", packages[900] = "";
 
 	// One line per library, "name => not found" for the missing ones.
 	const int apt = HasTool("apt-get"), dnf = HasTool("dnf"), zypper = HasTool("zypper");
@@ -165,6 +169,10 @@ int main(int argc, char ** argv)
 		Show("This installer is incomplete. Download it again.");
 		return 1;
 	}
+
+	// Checked first, because the dynamic loader exits with 1 on an old system, like the wizard can.
+	trailer.glibc[sizeof(trailer.glibc) - 1] = 0;
+	if (IsSystemTooOld(trailer.glibc)) return 1;
 
 	// In memory: a temporary folder can be mounted without permission to run programs.
 	int wizard = memfd_create("setup", 0);
@@ -210,10 +218,9 @@ int main(int argc, char ** argv)
 	}
 	int status = 0;
 	while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-	trailer.glibc[sizeof(trailer.glibc) - 1] = 0;
 	const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 	// 126 and 127 come from exec and the dynamic loader, before the wizard runs.
-	if (code == 126 || code == 127) Explain(path, trailer.glibc, start);
+	if (code == 126 || code == 127) ExplainMissingLibraries(path, start);
 	else if (WIFSIGNALED(status))
 	{
 		char message[4600];
