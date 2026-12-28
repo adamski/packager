@@ -85,9 +85,9 @@ reflex build macos Release --target packager
     --template output/macos/Release/installer_template/installer_template.app
 ```
 
-You can also spell out the CLI command as `packager build --path installer.cfg`. Pass `--output-folder <folder>` to change where the installer is written. Relative cfg paths start at the directory containing `installer.cfg`. Relative command-line paths start at the working directory. On macOS, choose a folder where the setup app does not already exist.
+You can also spell out the CLI command as `packager build --path installer.cfg`. Pass `--output-folder <folder>` to change where the installer is written, or `--version <version>` to override the version in the cfg. Relative cfg paths start at the directory containing `installer.cfg`. Relative command-line paths start at the working directory. On macOS, choose a folder where the setup app does not already exist.
 
-Use `packager get-output-path path/to/installer.cfg` to print the resolved path without building the installer. It accepts the same `--output-folder` override.
+Use `packager get-output-path path/to/installer.cfg` to print the resolved path without building the installer. It accepts the same `--output-folder` and `--version` options.
 
 The macOS example release script takes a Developer ID Application identity and a `notarytool` profile to sign, notarize, and staple the example DMG. [example/release-installer.sh](example/release-installer.sh)
 
