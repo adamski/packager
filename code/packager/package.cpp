@@ -178,7 +178,7 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 	if (auto output_folder = Data::GetCString(args, "output-folder")) folder = Path(cwd, output_folder);
 	else if (!folder) folder = expand_build_path(cfg_folder ? cfg_folder : CString::View("output/"));
 	Require(IsPathComponent(filename) && !Search(filename, L':'), "output_filename must be a filename without a directory");
-	auto output = Join(File::CorrectTrailingStroke(folder), File::SetExtension(filename, platform_name == "windows" ? L"exe" : L"app"));
+	auto output = Join(File::CorrectTrailingStroke(folder), platform_name == "linux" ? filename : File::SetExtension(filename, platform_name == "windows" ? L"exe" : L"app"));
 	if (output_path_only)
 	{
 		File::WriteLine(out, output);
@@ -198,18 +198,20 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 			Data::SetBool(target, "automatic", Data::GetBool(action, "automatic"));
 			Data::SetBool(target, "default", Data::GetBool(action, "default"));
 			Data::SetBool(target, "elevated", Data::GetBool(action, "elevated", platform_name == "windows"));
+			Require(platform_name != "linux" || !Data::GetBool(target, "elevated"), "Linux installers run without administrator rights");
 			auto embed = [&](Key32 key, CString::View source)
 			{
 				auto script = Data::DecodeUTF8(ReadFileBytes(expand_build_path(source)));
 				if (script && script.GetFirst() == 0xfeff) script.Remove(0);
 				Require(bool(script) && !Search(script, L'\0'), Join("Invalid script ", source));
-				if (platform_name == "macos") script = Replace(script, L"\r\n", L"\n");
+				Require(platform_name != "linux" || script.GetSize() < 100000, Join("Script too long for Linux ", source));
+				if (platform_name != "windows") script = Replace(script, L"\r\n", L"\n");
 				Data::SetWString(target, key, script);
 			};
 			embed("install", Required(action, "install"));
 			if (auto source = Data::GetCString(action, "uninstall"))
 			{
-				Require(platform_name == "windows", "Uninstall scripts require the Windows uninstaller");
+				Require(platform_name != "macos", "Uninstall scripts are not available on macOS");
 				embed("uninstall", source);
 			}
 		}

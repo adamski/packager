@@ -35,6 +35,7 @@ public:
 	AppImpl(const Reference<Data::PropertySet> & package, bool preview);
 
 	bool IsValid() const override { return m_valid; }
+	bool IsUninstaller() const override { return Data::GetBool(m_install.package, "uninstaller"); }
 	Pair<WString> GetProduct() const override;
 	WString GetLegalText() const override;
 
@@ -84,7 +85,7 @@ AppImpl::AppImpl(const Reference<Data::PropertySet> & package, bool preview)
 	, m_preview(preview)
 {
 	m_install.package = package;
-	m_valid = Data::GetPropertySetArray(package, "files").size && (m_preview || Platform::HasPackageResources());
+	m_valid = IsUninstaller() || (Data::GetPropertySetArray(package, "files").size && (m_preview || Platform::HasPackageResources()));
 	if (m_valid) LoadChoices(m_install, m_preview ? Data::PropertySet::null : *Bootstrap::global->prefs);
 	m_clock = Async::CreatePeriodicClock(0.1f, [this]() { PollInstall(); });
 }
@@ -189,7 +190,7 @@ bool AppImpl::CanInstall() const
 
 void AppImpl::Install()
 {
-	REFLEX_ASSERT(!IsBusy() && CanInstall());
+	REFLEX_ASSERT(!IsBusy() && (IsUninstaller() || CanInstall()));
 	const bool retry = m_error != 0;
 	m_progress = 0;
 	m_error = 0;
@@ -235,7 +236,7 @@ void AppImpl::PollInstall()
 		m_error = result->value.a;
 		m_problem = std::move(result->value.b);
 		m_worker.Clear();
-		if (ok && !m_preview)
+		if (ok && !m_preview && !IsUninstaller())
 		{
 			SaveChoices(m_install, Bootstrap::global->prefs);
 			Bootstrap::global->CommitPreferences();

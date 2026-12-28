@@ -121,7 +121,14 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		return dialog;
 	}
 
-	dialog->RegisterPage(kWelcome, kExit, kLegal, { .prev = L"Cancel" }, [name](GLX::FlowDialog &)
+	if (app.IsUninstaller())
+	{
+		dialog->RegisterPage(kWelcome, kExit, kProgress, { .prev = L"Cancel", .next = L"Uninstall" }, [name](GLX::FlowDialog &)
+		{
+			return CreatePage(Join(L"Uninstall ", name), Join(L"This wizard will remove ", name, L" from your computer"));
+		});
+	}
+	else dialog->RegisterPage(kWelcome, kExit, kLegal, { .prev = L"Cancel" }, [name](GLX::FlowDialog &)
 	{
 		return CreatePage(Join(L"Welcome to ", name, L" Setup"), Join(L"This wizard will install ", name, L" on your computer"));
 	});
@@ -276,6 +283,7 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		});
 		app.Install();
 
+		if (app.IsUninstaller()) return CreatePage(Join(L"Removing ", name), L"Please wait...", progress);
 		return CreatePage(Join(L"Installing ", name), Join(L"Please wait while ", name, L" installs..."), progress);
 	});
 
@@ -294,11 +302,13 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		if (auto path = app.GetProblemPath(); path && Platform::kWizardPresentation.show_failure_path) message.Append(Join(L"\n", path));
 		auto error = New<GLX::Label>(message);
 		SetStyleID(error, "ErrorText");
+		if (app.IsUninstaller()) return CreatePage(L"Uninstall Stopped", L"Uninstall could not finish.", error);
 		return CreatePage(L"Installation Stopped", L"Setup could not finish installing the selected components.", error);
 	});
 
-	dialog->RegisterPage(kComplete, kDisabled, REFLEX_DEBUG ? kWelcome : kExit, { .next = L"Finish" }, [name](GLX::FlowDialog &)
+	dialog->RegisterPage(kComplete, kDisabled, REFLEX_DEBUG ? kWelcome : kExit, { .next = L"Finish" }, [&app, name](GLX::FlowDialog &)
 	{
+		if (app.IsUninstaller()) return CreatePage(L"Uninstall Complete", Join(name, L" was removed"));
 		return CreatePage(L"Setup Complete", Join(name, L" is now ready to use"));
 	});
 
