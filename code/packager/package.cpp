@@ -143,12 +143,14 @@ void Installer::Pack(const Data::PropertySet & args, System::FileHandle & out, b
 	Require(!args.QueryProperty<Data::CStringProperty>(K32("print-output-path")) && !Data::GetBool(args, "print-output-path"),
 		"Use packager get-output-path to resolve the installer path");
 	Require(!Data::GetBool(args, "output-folder"), "Specify a folder after --output-folder");
+	Require(!Data::GetBool(args, "version"), "Specify a version after --version");
 	auto cwd = System::GetCurrentDirectory();
 	auto config_path = Data::GetCString(args, "path", Data::GetCString(args, "value"));
 	Require(bool(config_path), "Specify an installer cfg as the first argument or with --path");
 	auto path = Path(cwd, config_path);
 	Data::PropertySet cfg;
 	Require(Data::kPropertySheetFormat->Decode(ReadFileBytes(path), cfg), Join("Invalid installer cfg ", ToCString(path)));
+	if (auto version = args.QueryProperty<Data::CStringProperty>(K32("version"))) Data::SetCString(cfg, "version", version->value);
 	Require(!Data::GetCString(args, "artifacts") && !Data::GetCString(args, "factory"), "Set build paths in the installer cfg");
 	auto platform_name = Data::GetCString(args, "platform", Platform::kPackagePlatform);
 	Require(platform_name == Platform::kPackagePlatform, Join("Native packaging is unavailable for ", platform_name));
