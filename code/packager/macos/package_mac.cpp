@@ -77,7 +77,7 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 		{
 			auto component = Data::GetKey32(file, "component");
 			auto source = expand_build_path(Required(file, "src"));
-			File::RemoveTrailingStroke(source);
+			File::Detail::RemoveTrailingStroke(source);
 			auto name = File::SplitFilename(source).b;
 			auto destination = ConfigPath(Required(file, "dest"));
 			Require(Platform::IsMacDestination(ExpandPath(destination, manifest)) && IsPathComponent(name), Join("Invalid Mac destination or source name: ", ToCString(destination)));
