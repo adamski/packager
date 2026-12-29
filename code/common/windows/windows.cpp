@@ -143,7 +143,8 @@ Reflex::UInt32 Installer::Platform::RemoveTree(const WString & path)
 	if (attributes == INVALID_FILE_ATTRIBUTES)
 	{
 		auto error = GetLastError();
-		return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? ERROR_SUCCESS : error;
+		// Not ready: a drive without a disc or card.
+		return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND || error == ERROR_NOT_READY ? ERROR_SUCCESS : error;
 	}
 	if (attributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(name.GetData(), attributes & ~FILE_ATTRIBUTE_READONLY);
 	if (!(attributes & FILE_ATTRIBUTE_DIRECTORY))

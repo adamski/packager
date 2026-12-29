@@ -228,6 +228,15 @@ UInt32 WritePayload(const Data::PropertySet & entry, const WString & path, UInt3
 	return WriteFileAt(path, bytes);
 }
 
+// True when this exact file is already installed. Replacing it would only fail while a program has it loaded, which is
+// usual for a library shared between vendors.
+bool IsInstalled(const Data::PropertySet & entry, const WString & path)
+{
+	if (!File::Exists(path) || File::IsDirectory(path)) return false;
+	auto bytes = File::Open(path);
+	return bytes.GetSize() == Data::GetUInt32(entry, "size") && Data::CRC32(bytes) == Data::GetUInt32(entry, "checksum");
+}
+
 // Remembers which folders do not exist yet, so uninstall removes only the ones setup created. Folders inside the
 // vendor's own folder count as ours even when an earlier installer created them.
 void RecordFolders(Array<WString> & folders, WString::View file, WString::View vendor_folder)
@@ -432,7 +441,8 @@ static UInt32 InstallPayload(HANDLE pipe, Install & install, WString & problem)
 		auto version = (UInt64(Data::GetUInt32(entry, "version_high")) << 32) | Data::GetUInt32(entry, "version_low");
 		if (version && GetFileVersion(path) > version) continue;
 		RecordFolders(install.folders, path, vendor_folder);
-		if (Data::GetBool(entry, "sliced"))
+		if (IsInstalled(entry, path)) {}
+		else if (Data::GetBool(entry, "sliced"))
 		{
 			if (!staged.files.GetSize())
 			{
