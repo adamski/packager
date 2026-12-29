@@ -172,7 +172,7 @@ A trailing slash on `src` includes a tree. Use `exclude_types` for bare file ext
 
 The wizard starts with the caller's privileges. When installation begins it requests administrator approval for a second instance of the same EXE. This worker reads its own embedded package, installs files, registers the uninstaller and runs elevated actions. A local named pipe carries choices, progress, script requests and results. The original process runs user actions in sequence and saves preferences on success.
 
-Setup replaces files in place and offers Retry when Windows reports a file lock. It leaves a file alone when the installed copy is already identical, so a shared library in use does not stop it. The same worker resumes at the locked file. A failed install can leave files already copied. Uninstall uses the same elevation mechanism, reads the receipt to remove recorded files and shortcuts, then schedules cleanup of the running uninstaller for the next restart. An elevated shell can run `Uninstall.exe --silent` to suppress result dialogs while keeping diagnostics and the exit code.
+Setup replaces files in place and offers Retry when Windows reports a file lock. The same worker resumes at the locked file. A file whose installed copy is already identical is left alone, so a shared library (`keep: true`) in use does not stop setup. A failed install can leave files already copied. Uninstall uses the same elevation mechanism, reads the receipt to remove recorded files and shortcuts, then schedules cleanup of the running uninstaller for the next restart. An elevated shell can run `Uninstall.exe --silent` to suppress result dialogs while keeping diagnostics and the exit code.
 
 ### macOS
 
