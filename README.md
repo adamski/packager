@@ -186,7 +186,7 @@ Setup stages files on the destination volume before publishing them. Ordinary fo
 
 A trailing slash on `src` merges the contents of that folder into `dest`.
 
-For system-wide destinations setup follows a symlinked folder only when root owns the link and only root can replace it. Other links stop the installation before anything changes.
+For system-wide destinations setup follows a symlinked folder only when root owns the link and only root can replace it. Installing behind any other link stops before anything changes, and cleanup leaves what is there and says so.
 
 Setup installs `Uninstall <Product>.app` in `/Applications/Utilities`, or in `~/Applications` when nothing needed approval. Custom actions receive its path in `INSTALL_UNINSTALLER`. The packager puts it in `Contents/Helpers` of the setup app. Sign it before you sign the setup app.
 

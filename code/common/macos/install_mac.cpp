@@ -21,6 +21,7 @@ constexpr Int32 kReceiptVersion = 1;
 //   before|script <name> <required> <count> <NAME=value>... <script>
 //   file <archive or bundle> <folder> <name> <merge|replace>
 //   remove <path>
+//   clear <path>			as remove, but leaves what is behind a link that enter refuses
 //   write <path> <hex>
 //   prune <folder>
 constexpr WString::View kSetup = LR"SETUP(
@@ -46,10 +47,15 @@ finish() {
 }
 present() { [ -e "$1" ] || [ -L "$1" ]; }
 trap finish EXIT
+# Ignores case, as most Mac disks do: CLAP also opens a folder named Clap.
+at() {
+    actual=$(/bin/pwd -P)
+    [ "$actual" = "$1" ] || printf '%s\n' "$actual" | LC_ALL=C /usr/bin/grep -Fixq -- "$1"
+}
 tick() { printf . >> "$work/progress"; }
 
 # Goes to a folder. As root, only follows a link nobody but root can have made or can replace.
-# Returns 1 only for a missing folder. Every other failure exits, because set -e is off when a caller tests the result.
+# Returns 1 for a missing folder, and 2 for a refused link if told to skip those. Every other failure exits, because set -e is off when a caller tests the result.
 enter() {
     remaining=${1#/}
     cd / || exit 1
@@ -68,8 +74,10 @@ enter() {
             case $(/usr/bin/stat -f '%u %Sp' .) in "0 d"????-??-*) trusted=yes ;; esac
         fi
         cd -P "./$part" || exit 1
-        if [ "$trusted" = no ] && [ "$(/bin/pwd -P)" != "$here/$part" ]; then
-            echo "A system destination contains a symbolic link: $here/$part" >&2
+        if [ "$trusted" = no ] && ! at "$here/$part"; then
+            [ "$2" != skip ] || return 2
+            echo "This is a link that other accounts can change, so Setup can't use it. Replace it with a folder, or install without this component:" >&2
+            echo "$here/$part" >&2
             exit 1
         fi
         here=$(/bin/pwd -P) || exit 1
@@ -94,7 +102,7 @@ merge() (
         present "$source" || continue
         name=${source##*/}
         if [ -d "$source" ] && [ ! -L "$source" ] && [ -d "./$name" ] && [ ! -L "./$name" ]; then
-            (cd -P "./$name"; [ "$(/bin/pwd -P)" = "$2/$name" ]; merge "$source" "$2/$name")
+            (cd -P "./$name"; at "$2/$name"; merge "$source" "$2/$name")
         else
             publish "$source" "./$name"
         fi
@@ -122,7 +130,7 @@ publish_file() {
     enter "$2" create
     eval "stage=\$stage_$index"
     if [ "$4" = merge ] && [ -d "./$3" ] && [ ! -L "./$3" ]; then
-        (cd -P "./$3"; [ "$(/bin/pwd -P)" = "$here/$3" ]; merge "$stage/payload/$3" "$here/$3")
+        (cd -P "./$3"; at "$here/$3"; merge "$stage/payload/$3" "$here/$3")
     else
         publish "$stage/payload/$3" "./$3"
     fi
@@ -131,6 +139,15 @@ publish_file() {
 }
 remove() {
     if enter "${1%/*}" existing && present "./${1##*/}"; then /bin/rm -rf "./${1##*/}"; fi
+}
+clear() {
+    if enter "${1%/*}" skip; then remove "$1"
+    elif [ $? = 2 ] && present "$1"; then
+        notes="${notes}The previous version is still here, because its folder is a link that Setup can't use:
+$1
+
+"
+    fi
 }
 write() {
     enter "${1%/*}" create
@@ -167,14 +184,16 @@ for phase in before stage remove write publish prune script; do
                 before|script) item=$1; size=$((4 + $3)) ;;
                 file) item="$2/$3"; size=4; index=$((index + 1)) ;;
                 write) item=$1; size=2 ;;
-                remove|prune) item=$1; size=1 ;;
+                remove|clear|prune) item=$1; size=1 ;;
                 *) exit 1 ;;
             esac
             case $phase.$op in
                 before.before|script.script) run_script "$@" ;;
                 stage.file) stage_file "$@" ;;
+                stage.write) enter "${1%/*}" existing || : ;;
                 publish.file) publish_file "$@" ;;
                 remove.remove) remove "$1" ;;
+                remove.clear) clear "$1" ;;
                 write.write) write "$1" "$2" ;;
                 prune.prune) /bin/rmdir "$1" 2>/dev/null || : ;;
             esac
@@ -424,7 +443,7 @@ Reflex::UInt32 Installer::Platform::InstallFiles(Install & install, Function<voi
 	for (auto & path : install.obsolete)
 	{
 		auto & operations = plans[IsSystemPath(path)].operations;
-		operations.Push(L"remove");
+		operations.Push(L"clear");
 		operations.Push(path);
 	}
 

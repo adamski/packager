@@ -392,8 +392,10 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 	dialog->RegisterPage(kPaused, kDisabled, kProgress, { .next = L"Retry" }, [&app](GLX::FlowDialog &)
 	{
 		auto error = New<GLX::Object>();
-		error->SetProperty(GLX::kvalue, GLX::Text::Create(app.GetProblemPath()));
-		SetStyleID(error, "ErrorPath");
+		auto problem = app.GetProblemPath();
+		const bool multiline = bool(Search(problem, L'\n'));
+		error->SetProperty(GLX::kvalue, GLX::Text::Create(problem, multiline));
+		SetStyleID(error, multiline ? Key32("ErrorText") : Key32("ErrorPath"));
 		const auto & presentation = Platform::kWizardPresentation;
 		return CreatePage(presentation.retry_title, presentation.retry_headline, error);
 	});
