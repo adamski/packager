@@ -30,7 +30,7 @@ unset CDPATH
 umask 022
 role=$1 work=$2
 shift 2
-item= notes= staged=0
+item= notes= left=0 staged=0
 /bin/mkdir -m 755 "$work"
 finish() {
     status=$?
@@ -43,6 +43,8 @@ finish() {
     done
     /bin/rm -f "$work/progress"
     /bin/rmdir "$work" 2>/dev/null
+    if [ "$left" -gt 5 ]; then notes="${notes}and $((left - 5)) more
+"; fi
     if [ "$status" -ne 0 ]; then echo "$item" >&2; else printf '%s' "$notes"; fi
 }
 present() { [ -e "$1" ] || [ -L "$1" ]; }
@@ -145,6 +147,21 @@ publish_file() {
 remove() {
     if enter "${1%/*}" existing && present "./${1##*/}"; then /bin/rm -rf "./${1##*/}"; fi
 }
+# Uninstall goes on without a file it can't remove, such as one in Documents when the user refuses access.
+discard() {
+    if (remove "$1") 2>/dev/null; then return 0; fi
+    left=$((left + 1))
+    if [ "$left" = 1 ]; then notes="${notes}Some files could not be removed. You can delete them in Finder:
+"; fi
+    if [ "$left" -le 5 ]; then notes="$notes$1
+"; fi
+}
+# macOS refuses access to Documents when the app that asks is no longer on disk, so the running uninstaller is only moved. macOS clears this folder.
+park() {
+    if enter "${1%/*}" existing && present "./${1##*/}"; then
+        kept=$(/usr/bin/mktemp -d /private/tmp/.reflex-setup.XXXXXXXX) && /bin/chmod 755 "$kept" && /bin/mv "./${1##*/}" "$kept/" || /bin/rm -rf "./${1##*/}"
+    fi
+}
 clear() {
     if enter "${1%/*}" skip; then remove "$1"
     elif [ $? = 2 ] && present "$1"; then
@@ -189,7 +206,7 @@ for phase in before stage remove write publish prune script; do
                 before|script) item=$1; size=$((4 + $3)) ;;
                 file) item="$2/$3"; size=4; index=$((index + 1)) ;;
                 write) item=$1; size=2 ;;
-                remove|clear|prune) item=$1; size=1 ;;
+                remove|discard|park|clear|prune) item=$1; size=1 ;;
                 *) exit 1 ;;
             esac
             case $phase.$op in
@@ -198,6 +215,8 @@ for phase in before stage remove write publish prune script; do
                 stage.write) enter "${1%/*}" existing || : ;;
                 publish.file) publish_file "$@" ;;
                 remove.remove) remove "$1" ;;
+                remove.discard) discard "$1" ;;
+                remove.park) park "$1" ;;
                 remove.clear) clear "$1" ;;
                 write.write) write "$1" "$2" ;;
                 prune.prune) /bin/rmdir "$1" 2>/dev/null || : ;;
@@ -343,7 +362,11 @@ UInt32 RunPlan(const Data::PropertySet & package, bool system, bool silent, cons
 		status = Platform::Run(System::GetExecutablePath(), authorized, &output, &problem, poll);
 		if (status == Platform::kAuthorizeCancelled) return kNotApproved;
 	}
-	if (status) return kMacInstallFailed;
+	if (status)
+	{
+		if (!system && Search(problem, L"Operation not permitted")) problem.Append(L"\nIf macOS asked for access to this folder, allow it in System Settings > Privacy & Security > Files & Folders, then try again.");
+		return kMacInstallFailed;
+	}
 	problem.Clear();
 	notes.Append(output);
 	return 0;
@@ -557,10 +580,18 @@ Reflex::UInt32 Installer::Platform::UninstallFiles(Install & install, WString & 
 			auto & action = actions[i - 1];
 			AddScript(plan.operations, L"before", Data::GetWString(action, "desc"), Data::GetBool(action, "required", true), Data::GetWStringArray(action, "environment"), Data::GetWString(action, "uninstall"));
 		}
-		for (auto & file : Data::GetWStringArray(receipt, "files"))
+		const auto uninstaller = Join(UninstallerFolder(system), L"/", UninstallerName(package));
+		const auto files = Data::GetWStringArray(receipt, "files");
+		for (auto & file : files)
 		{
-			plan.operations.Push(L"remove");
+			if (file == uninstaller) continue;
+			plan.operations.Push(system ? L"remove" : L"discard");
 			plan.operations.Push(file);
+		}
+		if (Search(files, uninstaller))
+		{
+			plan.operations.Push(!system || File::Exists(ReceiptPath(package, false)) ? L"park" : L"remove");
+			plan.operations.Push(uninstaller);
 		}
 		plan.operations.Push(L"remove");
 		plan.operations.Push(path);

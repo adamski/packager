@@ -116,7 +116,9 @@ Reflex::Unretained <Reflex::Object> Reflex::System::App::OnStart(const ArrayView
 				install.package = package;
 				install.silent = true;
 				WString problem;
-				System::Detail::Terminate(Installer::Platform::UninstallFiles(install, problem) ? 1 : 0);
+				const auto error = Installer::Platform::UninstallFiles(install, problem);
+				if (auto path = Installer::GetUTF8String(args, "log")) File::Save(File::CorrectStrokes(path), Data::EncodeUTF8(Join(install.notes, problem)));
+				System::Detail::Terminate(error || install.notes ? 1 : 0);
 			}
 #endif
 			System::Detail::Terminate(Installer::InstallSilently(args, package));

@@ -417,12 +417,14 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 
 	dialog->RegisterPage(kComplete, kDisabled, REFLEX_DEBUG ? kWelcome : kExit, { .next = L"Finish" }, [&app, name](GLX::FlowDialog &)
 	{
-		if (app.IsUninstaller()) return CreatePage(L"Uninstall Complete", Join(name, L" was removed"));
-		auto headline = app.NeedsRestart() ? Join(L"Restart your computer to finish setting up ", name) : Join(name, app.GetNotes() ? WString::View(L" is installed, with something left to do") : WString::View(L" is now ready to use"));
+		const bool notes_left = bool(app.GetNotes());
+		auto headline = Join(name, notes_left ? WString::View(L" is installed, with something left to do") : WString::View(L" is now ready to use"));
+		if (app.IsUninstaller()) headline = Join(name, notes_left ? WString::View(L" was removed, with something left to do") : WString::View(L" was removed"));
+		else if (app.NeedsRestart()) headline = Join(L"Restart your computer to finish setting up ", name);
 		auto notes = New<GLX::Object>();
 		notes->SetProperty(GLX::kvalue, GLX::Text::Create(app.GetNotes(), true));
 		SetStyleID(notes, "Notice");
-		return CreatePage(L"Setup Complete", headline, notes);
+		return CreatePage(app.IsUninstaller() ? L"Uninstall Complete" : L"Setup Complete", headline, notes);
 	});
 
 	dialog->ShowPage(kWelcome);

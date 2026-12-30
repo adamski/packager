@@ -136,7 +136,7 @@ Scripts receive `INSTALL_PRODUCT`, `INSTALL_VENDOR`, `INSTALL_VERSION` and `INST
 Setup.exe --silent [--components "A,B"] [--actions "C,D"|none] [--log C:/path/log.txt]
 ```
 
-Without `--components`, setup installs the defaults. The exit code is 0 when installed, 3010 when a restart is needed and 1 on failure. On Linux and macOS the uninstaller also accepts `--silent`. On macOS, run the executable inside the setup app. It needs `sudo` when it installs outside the home folder, and fails without changing anything otherwise.
+Without `--components`, setup installs the defaults. The exit code is 0 when installed, 3010 when a restart is needed and 1 on failure. On Linux and macOS the uninstaller also accepts `--silent` and `--log`, and exits with 1 when it leaves something behind. On macOS, run the executable inside the setup app. It needs `sudo` when it installs outside the home folder, and fails without changing anything otherwise.
 
 ### Offer a newer installer
 
@@ -188,7 +188,7 @@ A trailing slash on `src` merges the contents of that folder into `dest`.
 
 For system-wide destinations setup follows a symlinked folder only when root owns the link and only root can replace it. Installing behind any other link stops before anything changes, and cleanup leaves what is there and says so.
 
-Setup installs `Uninstall <Product>.app` in `/Applications/Utilities`, or in `~/Applications` when nothing needed approval. Custom actions receive its path in `INSTALL_UNINSTALLER`. The packager puts it in `Contents/Helpers` of the setup app. Sign it before you sign the setup app.
+Setup installs `Uninstall <Product>.app` in `/Applications/Utilities`, or in `~/Applications` when nothing needed approval. Custom actions receive its path in `INSTALL_UNINSTALLER`. The packager puts it in `Contents/Helpers` of the setup app. Sign it before you sign the setup app. macOS can ask the user to allow access to a protected folder, such as Documents. If they refuse, uninstall removes the rest and lists what is left.
 
 ### Linux
 
