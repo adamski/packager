@@ -396,8 +396,7 @@ Reflex::Unretained<Reflex::GLX::Object> Installer::CreateView(App & app)
 		const bool multiline = bool(Search(problem, L'\n'));
 		error->SetProperty(GLX::kvalue, GLX::Text::Create(problem, multiline));
 		SetStyleID(error, multiline ? Key32("ErrorText") : Key32("ErrorPath"));
-		const auto & presentation = Platform::kWizardPresentation;
-		return CreatePage(presentation.retry_title, presentation.retry_headline, error);
+		return CreatePage(Platform::kWizardPresentation.retry_title, app.GetRetryHeadline(), error);
 	});
 
 	dialog->RegisterPage(kApproval, app.IsUninstaller() ? kWelcome : kOptions, kProgress, kPaused, { .next = L"Try Again" }, [&app](GLX::FlowDialog &)

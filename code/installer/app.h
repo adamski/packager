@@ -55,6 +55,7 @@ namespace Installer
 		virtual bool CanRetry() const = 0;
 		virtual bool NeedsApproval() const = 0;
 		virtual WString::View GetProblemPath() const = 0;
+		virtual WString::View GetRetryHeadline() const = 0;
 		virtual WString GetErrorMessage() const = 0;
 
 	protected:

@@ -53,6 +53,7 @@ public:
 	bool CanRetry() const override { return m_error && (m_preview || Platform::CanRetryInstall(m_error)); }
 	bool NeedsApproval() const override { return m_error == kNotApproved; }
 	WString::View GetProblemPath() const override { return m_problem; }
+	WString::View GetRetryHeadline() const override { return Platform::RetryHeadline(m_error); }
 	WString GetErrorMessage() const override
 	{
 		if (m_preview && m_error) return WString(L"The file is in use by another process.");
