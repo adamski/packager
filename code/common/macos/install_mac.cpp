@@ -118,6 +118,10 @@ stage_file() {
     staged=$index
     if [ -d "$1" ]; then
         /usr/bin/ditto --noqtn --noacl "$1" "$stage/payload/$3"
+    elif [ "${1##*.}" = txz ]; then
+        /bin/mkdir "$stage/payload"
+        # From stdin, because tar copies the quarantine flag of an archive it opens itself.
+        /usr/bin/tar -xpf - -C "$stage/payload" "./$3" < "$1"
     else
         /usr/bin/ditto -x -k --noqtn --noacl "$1" "$stage/payload"
     fi
@@ -410,7 +414,7 @@ Reflex::UInt32 Installer::Platform::InstallFiles(Install & install, Function<voi
 		File::RemoveTrailingStroke(folder);
 		WString name = Data::GetWString(file, "relative_path");
 		auto id = Data::GetUInt32(file, "resource");
-		auto archive = Join(ResourceFolder(), ToWString(id), L".zip");
+		auto archive = Join(ResourceFolder(), ToWString(id), Data::GetBool(file, "solid") ? L".txz" : L".zip");
 		auto target = Join(folder, L"/", name);
 		problem = target;
 		if (!IsMacDestination(folder) || !IsPathComponent(name) || id < kFirstPayload || id > 65535 || !File::Exists(archive)) return kInvalidData;

@@ -107,6 +107,9 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 
 		auto payload = Data::AcquirePropertySetArray(manifest, "files");
 		UInt resource = kFirstPayload;
+		struct SolidGroup { UInt resource; Array<WString> names; };
+		Map<UInt, SolidGroup> groups;
+		auto group_folder = [&](UInt group) { return Join(resources, L"solid-", ToWString(group), L"/"); };
 		for (auto & file : files)
 		{
 			auto component = Data::GetKey32(file, "component");
@@ -132,20 +135,36 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 			const bool merge = directory && !replace;
 			Require(!merge || !File::GetExtension(name), Join("macOS folders with a filename extension require replace: true: ", ToCString(source)));
 			Require(resource <= 65535, "There are too many payload resources");
-			auto archive = Join(resources, ToWString(resource), L".zip");
 			Require(!tree || merge, Join("A source ending in / must be a folder that is merged: ", ToCString(source)));
-			auto packed = source;
-			if (tree)
+			auto group = Data::GetInt32(file, "solid_group");
+			Require(group >= 0, "solid_group must be a positive integer");
+			auto id = resource;
+			if (group)
 			{
-				packed = Join(resources, L"tree/", name);
-				RunTool(L"/usr/bin/ditto", { L"--noqtn", L"--noacl", source, packed });
+				auto & solid = groups.Acquire(UInt(group));
+				if (!solid.names) solid.resource = resource++;
+				id = solid.resource;
+				Require(!Search(solid.names, name), Join("Two sources in a solid_group have the same name: ", ToCString(name)));
+				for (auto c : name) Require(c != L'*' && c != L'?' && c != L'[' && c != L'\\', Join("A source in a solid_group has a wildcard in its name: ", ToCString(name)));
+				solid.names.Push(name);
+				File::MakePath(group_folder(UInt(group)));
+				RunTool(L"/usr/bin/ditto", { L"--noqtn", L"--noacl", source, Join(group_folder(UInt(group)), name) });
 			}
-			Array<WString> options = { L"-c", L"-k", L"--sequesterRsrc", L"--noqtn", L"--noacl" };
-			if (directory) options.Push(L"--keepParent");
-			options.Push(packed);
-			options.Push(archive);
-			RunTool(L"/usr/bin/ditto", options);
-			if (tree) RunTool(L"/bin/rm", { L"-rf", Join(resources, L"tree") });
+			else
+			{
+				auto packed = source;
+				if (tree)
+				{
+					packed = Join(resources, L"tree/", name);
+					RunTool(L"/usr/bin/ditto", { L"--noqtn", L"--noacl", source, packed });
+				}
+				Array<WString> options = { L"-c", L"-k", L"--sequesterRsrc", L"--noqtn", L"--noacl" };
+				if (directory) options.Push(L"--keepParent");
+				options.Push(packed);
+				options.Push(Join(resources, ToWString(resource++), L".zip"));
+				RunTool(L"/usr/bin/ditto", options);
+				if (tree) RunTool(L"/bin/rm", { L"-rf", Join(resources, L"tree") });
+			}
 			auto entry = Data::AddPropertySet(payload);
 			Data::SetWString(entry, "destination", destination);
 			Data::SetWString(entry, "relative_path", name);
@@ -165,14 +184,24 @@ void Installer::Platform::Pack(Data::PropertySet & manifest, const Data::Propert
 				Require(status == 0 && Trim(ToView(bundle_version)), Join("newer_only needs a bundle with a CFBundleVersion: ", ToCString(source)));
 				Data::SetWString(entry, "bundle_version", Trim(ToView(bundle_version)));
 			}
-			Data::SetUInt32(entry, "resource", resource++);
+			Data::SetUInt32(entry, "resource", id);
+			Data::SetBool(entry, "solid", group != 0);
+		}
+		for (auto & group : groups)
+		{
+			// Level 9 has a 64 MB window. A copy further back than that is stored in full.
+			auto folder = group_folder(group.key);
+			Array<WString> options = { L"-cJf", Join(resources, ToWString(group.value.resource), L".txz"), L"--options", L"xz:compression-level=9", L"-C", folder };
+			for (auto & name : group.value.names) options.Push(Join(L"./", name));
+			RunTool(L"/usr/bin/tar", options);
+			RunTool(L"/bin/rm", { L"-rf", folder });
 		}
 		auto license = ReadFileBytes(expand_build_path(Required(cfg, "license")));
 		Require(license.GetSize() && File::Save(Join(resources, ToWString(kLicense)), license), "Cannot write the license");
 		Require(File::Save(Join(resources, ToWString(kTheme)), theme), "Cannot write the theme");
 		Require(File::Save(Join(resources, ToWString(kPackageManifest)), Data::EncodePropertySet(Data::kPropertySetFormat, manifest)), "Cannot write the manifest");
 		Require(File::Rename(staging, output), Join("Cannot publish ", ToCString(output)));
-		File::WriteLine(out, Join(L"Created ", output, L" with ", ToWString(payload->value.GetSize()), L" payload archives"));
+		File::WriteLine(out, Join(L"Created ", output, L" with ", ToWString(resource - kFirstPayload), L" payload archives"));
 	}
 	catch (...)
 	{

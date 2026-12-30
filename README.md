@@ -180,7 +180,7 @@ The template and packager build for Intel and Apple silicon. The installer targe
 
 Set the optional `icon` field in the `macos` section to an `.icns` file. The packager embeds it as the setup app icon before signing.
 
-Each payload source keeps its basename. The packaged app stores the manifest, theme, license, and payload ZIP archives in `Contents/Resources/InstallerPayload`. The archives preserve bundle modes, symlinks, resource metadata, and product signatures.
+Each payload source keeps its basename. The packaged app stores the manifest, theme, license, and payload ZIP archives in `Contents/Resources/InstallerPayload`. The archives preserve bundle modes, symlinks, resource metadata, and product signatures. Give sources that share most of their code, such as the formats of one plug-in, the same `solid_group` to compress them together. A repeat is found up to 64 MB back, so list them next to each other.
 
 Setup stages files on the destination volume before publishing them. Ordinary folders merge by default, keeping existing files that are absent from the payload. Set `replace: true` to replace a whole folder. App and plug-in bundles and other folders with filename extensions require `replace: true`. A failed replacement restores the previous item when possible. Retry reapplies the selected items. Setup asks for administrator approval for system-wide destinations. It does everything that needs approval in one step, so it asks for the password once. Custom folders need approval too when the current user cannot write to them.
 
