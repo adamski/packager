@@ -3,9 +3,13 @@
 const Installer::Platform::WizardPresentation Installer::Platform::kWizardPresentation =
 {
 	L"File in Use",
-	L"Close the application and all plug-in hosts before trying again",
 	true
 };
+
+Reflex::WString::View Installer::Platform::RetryHeadline(UInt32)
+{
+	return L"Close the application and all plug-in hosts before trying again";
+}
 
 bool Installer::Platform::HasPackageResources()
 {
