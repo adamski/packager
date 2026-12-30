@@ -113,7 +113,8 @@ stage_file() {
     stage="$work/$index"
     # A rename is only atomic within a volume, so unpack on the destination's.
     if [ "$(/usr/bin/stat -f %d .)" != "$(/usr/bin/stat -f %d "$work")" ]; then stage="$here/${work##*/}.$index"; fi
-    /bin/mkdir -m 755 "$stage"
+    # Private, because unpacked files belong to the archive's owner until chown runs.
+    /bin/mkdir -m 700 "$stage"
     eval "stage_$index=\$stage"
     staged=$index
     if [ -d "$1" ]; then
