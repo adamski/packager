@@ -6,7 +6,7 @@ const Installer::Platform::WizardPresentation Installer::Platform::kWizardPresen
 	true
 };
 
-Reflex::WString::View Installer::Platform::RetryHeadline(UInt32)
+Reflex::WString::View Installer::Platform::RetryHeadline(Reflex::UInt32)
 {
 	return L"Close the application and all plug-in hosts before trying again";
 }
